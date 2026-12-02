@@ -10599,6 +10599,12 @@ public class client extends JagApplet {
     }
 
     @Override
+    protected boolean supportsAsyncBufferSwap() {
+        return isLoggedIn && loadingStage == 2 && layout.resizable && resizableUi != null
+                && anInt1053 == -1 && !aBoolean1016 && !aBoolean1283 && !aBoolean1097;
+    }
+
+    @Override
     protected void frameRendered() {
         if (startupLoaded && startupLoginFrameDrawn && !isLoggedIn
                 && !aBoolean1016 && !aBoolean1283 && !aBoolean1097) {
