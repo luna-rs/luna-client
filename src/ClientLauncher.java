@@ -33,5 +33,6 @@ public final class ClientLauncher {
         System.setProperty("sun.java2d.d3d", Boolean.toString(configuration.bool("graphicsD3d")));
         System.setProperty("sun.java2d.opengl", Boolean.toString(configuration.bool("graphicsOpenGl")));
         System.setProperty("sun.java2d.noddraw", Boolean.toString(configuration.bool("graphicsNoDraw")));
+        System.setProperty("sun.java2d.uiScale", "1");
     }
 }

@@ -44,10 +44,15 @@
     let audioError = '';
     let audioEffects = [];
 
+    function currentRatio() {
+        const reported = window.devicePixelRatio;
+        return Number.isFinite(reported) && reported > 0 ? reported : 1;
+    }
+
     function availableWidth() {
         const stage = document.getElementById('game-stage');
         const bounds = resizable && stage ? stage.getBoundingClientRect() : null;
-        return Math.max(MIN_WIDTH, Math.floor(bounds?.width || window.innerWidth || MIN_WIDTH));
+        return Math.max(MIN_WIDTH, Math.floor((bounds?.width || window.innerWidth || MIN_WIDTH) * currentRatio()));
     }
 
     function availableHeight() {
@@ -55,7 +60,7 @@
         const bounds = stage?.getBoundingClientRect();
         const height = resizable && bounds?.height > 0 ? bounds.height
             : (window.innerHeight || MIN_HEIGHT) - Math.max(0, bounds?.top || 25);
-        return Math.max(MIN_HEIGHT, Math.floor(height));
+        return Math.max(MIN_HEIGHT, Math.floor(height * currentRatio()));
     }
 
     function surfaceSize(width, height) {
@@ -69,13 +74,12 @@
     }
 
     /**
-     * Uses real viewport pixels in resizable mode; fixed mode keeps its original physical-pixel size.
+     * Uses native physical pixels in both fixed and resizable modes so OS DPI scaling does not blur the canvas.
      * Browser zoom is reflected in the measured rectangle used by input mapping.
      */
     function layoutDisplay(force = false) {
         document.querySelector('.client-shell')?.classList.toggle('resizable-client', resizable);
-        const reportedRatio = window.devicePixelRatio;
-        const ratio = Number.isFinite(reportedRatio) && reportedRatio > 0 ? reportedRatio : 1;
+        const ratio = currentRatio();
         const viewportWidth = resizable ? availableWidth() : window.innerWidth;
         const viewportHeight = resizable ? availableHeight() : window.innerHeight;
         if (!force && displayRatio === ratio && displayViewportWidth === viewportWidth
@@ -85,8 +89,8 @@
         displayRatio = ratio;
         displayViewportWidth = viewportWidth;
         displayViewportHeight = viewportHeight;
-        canvas.style.width = container.style.width = WIDTH / (resizable ? 1 : ratio) + 'px';
-        canvas.style.height = container.style.height = HEIGHT / (resizable ? 1 : ratio) + 'px';
+        canvas.style.width = container.style.width = WIDTH / ratio + 'px';
+        canvas.style.height = container.style.height = HEIGHT / ratio + 'px';
         canvas.style.transform = 'none';
         const bounds = canvas.getBoundingClientRect();
         const snapX = (Math.round(bounds.left * ratio) - bounds.left * ratio) / ratio;
