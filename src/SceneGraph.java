@@ -2067,7 +2067,7 @@ public class SceneGraph {
 		int i2 = (j - k) * (k1 - j1) - (i - j1) * (l - k);
 		int j2 = (j - i1) * (j1 - l1) - (i - l1) * (k - i1);
 		int k2 = (j - l) * (l1 - k1) - (i - k1) * (i1 - l);
-		return i2 * k2 > 0 && k2 * j2 > 0;
+		return (long) i2 * k2 > 0 && (long) k2 * j2 > 0;
 	}
 
 	public void method286(int i) {

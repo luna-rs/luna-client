@@ -37,6 +37,7 @@ public final class ClientRenderTimingTest {
                 unchangedTextures();
                 performanceCommands();
                 parallelFailureRecovery();
+                supersampledFixedParallel();
                 titleAnimationCadence();
                 accountOptionDefaultsAndServerOverrides();
                 startupReadinessAfterPresentation();
@@ -309,6 +310,7 @@ public final class ClientRenderTimingTest {
         target.setAccessible(true);
         int previousDistance = SceneGraph.getResizableDrawDistanceIncrease();
         int previousThreads = ParallelRasterizer.getThreadCount();
+        int previousSupersample = SceneSupersampler.factor();
         try {
             for (int rate : new int[] {60, 120, 240}) {
                 check(game.handleClientCommand("::fpslimit " + rate), "render limits are handled locally");
@@ -336,27 +338,102 @@ public final class ClientRenderTimingTest {
                 check(game.handleClientCommand(command), "missing distance is handled locally");
             }
             check(game.outBuffer.position == 0, "performance commands send no server packets");
-            for (int threads : new int[] {0, 1, 2, 4}) {
+            for (int threads : new int[] {1, 2, 4}) {
                 check(game.handleClientCommand("::renderthreads " + threads),
                         "render-worker selection is handled locally");
                 check(ParallelRasterizer.getThreadCount() == threads,
                         "render-worker selection can enable and disable parallel drawing");
             }
-            for (String invalid : new String[] {"", "-1", "5", "word"}) {
+            for (String invalid : new String[] {"", "-1", "0", String.valueOf(ParallelRasterizer.MAX_THREADS + 1), "word"}) {
                 game.handleClientCommand("::renderthreads " + invalid);
                 check(ParallelRasterizer.getThreadCount() == 4,
                         "invalid worker counts preserve the existing choice");
             }
             check(game.outBuffer.position == 0, "render-worker commands send no server packets");
+            for (int factor : new int[] {2, 4, 3, 1, 2}) {
+                check(game.handleClientCommand("::supersample " + factor), "supersampling is handled locally");
+                check(SceneSupersampler.factor() == factor, "supersampling applies at once");
+                check(game.aStringArray1298[0].equals("World supersampling: " + (factor == 1 ? "off" : factor + "x") + "."),
+                        "supersampling feedback names the selected factor");
+            }
+            ClientLayout previousLayout = game.layout;
+            game.layout = ClientLayout.create(true, 2560, 1369);
+            check(game.handleClientCommand("::supersample 4") && SceneSupersampler.factor() == 4
+                            && game.aStringArray1298[0].equals("World supersampling: 4x (2x at this window size)."),
+                    "supersampling feedback names the factor a large window falls back to");
+            game.layout = previousLayout;
+            game.handleClientCommand("::supersample 2");
+            for (String invalid : new String[] {"", "0", String.valueOf(SceneSupersampler.MAX_FACTOR + 1), "word"}) {
+                check(game.handleClientCommand(("::supersample " + invalid).trim()),
+                        "invalid supersampling factors are handled locally");
+                check(SceneSupersampler.factor() == 2, "invalid supersampling factors preserve the existing choice");
+                check(game.aStringArray1298[0].equals("Usage: ::supersample 1.." + SceneSupersampler.MAX_FACTOR),
+                        "invalid supersampling factors show the usage");
+            }
+            check(game.outBuffer.position == 0, "supersampling commands send no server packets");
             java.util.Properties saved = luna.ClientConfigurationFixture.read(luna.ClientConfiguration.get().path());
             check(saved.getProperty("targetFps").equals("240")
                             && saved.getProperty("renderThreads").equals("4")
-                            && saved.getProperty("drawDistance").equals("27"),
+                            && saved.getProperty("drawDistance").equals("27")
+                            && saved.getProperty("supersample").equals("2"),
                     "successful performance commands persist together in the selected root file");
+            check(luna.ClientConfiguration.load(luna.ClientConfiguration.get().path())
+                            .integer("supersample", 1, luna.ClientConfiguration.MAX_SUPERSAMPLE) == 2,
+                    "the saved supersampling preference reloads");
             check(!game.handleClientCommand("::unrelated"), "unrelated commands retain normal routing");
         } finally {
             SceneGraph.setResizableDrawDistanceIncrease(previousDistance);
             ParallelRasterizer.setThreadCount(previousThreads);
+            SceneSupersampler.setFactor(previousSupersample);
+        }
+    }
+
+    private static void supersampledFixedParallel() throws Exception {
+        client game = fixture();
+        game.layout = ClientLayout.create(false, 765, 503);
+        ParallelismScene scene = new ParallelismScene();
+        game.sceneGraph = scene;
+        int previousThreads = ParallelRasterizer.getThreadCount();
+        try {
+            ParallelRasterizer.setThreadCount(4);
+            JagImageProducer viewport = new JagImageProducer(512, 334, null);
+            ThreeDimensionalCanvas.init3D(512, 334);
+            Method render = client.class.getDeclaredMethod("renderWorldScene", int.class);
+            render.setAccessible(true);
+            render.invoke(game, 0);
+            check(scene.frames == 1 && !scene.parallel, "fixed mode at factor one keeps immediate serial drawing");
+            SceneSupersampler.render(viewport, 2, () -> {
+                try {
+                    render.invoke(game, 0);
+                } catch (ReflectiveOperationException exception) {
+                    throw new IllegalStateException(exception);
+                }
+            });
+            check(scene.frames == 2 && scene.parallel == Runtime.getRuntime().availableProcessors() > 1,
+                    "the supersampled fixed viewport may use parallel drawing");
+            check(!ParallelRasterizer.isActive() && Drawable.pixels == viewport.pixels,
+                    "the supersampled pass completes its workers and binds the fixed viewport again");
+        } finally {
+            ParallelRasterizer.shutdown();
+            ParallelRasterizer.setThreadCount(previousThreads);
+        }
+    }
+
+    /**
+     * Records whether each world pass is recorded for the parallel rasterizer.
+     */
+    private static final class ParallelismScene extends SceneGraph {
+        private int frames;
+        private boolean parallel;
+
+        private ParallelismScene() {
+            super(new int[4][105][105], 104, 4, 104, (byte) 5);
+        }
+
+        @Override
+        public void method280(int x, int renderPlane, int unused, int height, int y, int yaw, int pitch) {
+            frames++;
+            parallel = ParallelRasterizer.isActive();
         }
     }
 

@@ -2524,7 +2524,7 @@ public class Model extends Entity {
 
 				// 2D Backface Culling (Cross Product check)
 				// If the cross product of two edges is positive, the face is pointing towards the camera.
-				if ((xA - xB) * (projectedY[vC] - projectedY[vB]) - (projectedY[vA] - projectedY[vB]) * (xC - xB) > 0) {
+				if ((long) (xA - xB) * (projectedY[vC] - projectedY[vB]) - (long) (projectedY[vA] - projectedY[vB]) * (xC - xB) > 0) {
 					faceNeedsClipping[face] = false;
 
 					// Viewport Frustum Check (Horizontal Clipping)
@@ -2856,7 +2856,7 @@ public class Model extends Entity {
 		int y1 = clippedProjectedY[0], y2 = clippedProjectedY[1], y3 = clippedProjectedY[2];
 
 		// Backface Culling Check (Cross Product)
-		if ((x1 - x2) * (y3 - y2) - (y1 - y2) * (x3 - x2) > 0) {
+		if ((long) (x1 - x2) * (y3 - y2) - (long) (y1 - y2) * (x3 - x2) > 0) {
 
 			// Push rendering state to Canvas
 			ThreeDimensionalCanvas.hClip = isOffScreen(clippedCount);

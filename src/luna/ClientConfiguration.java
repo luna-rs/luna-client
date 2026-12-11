@@ -25,9 +25,14 @@ import java.util.Set;
  * @author lare96
  */
 public final class ClientConfiguration {
+
+    /**
+     * Largest world supersampling factor the {@code supersample} setting accepts.
+     */
+    public static final int MAX_SUPERSAMPLE = 4;
     private static final Set<String> PREFERENCES = Set.of("clientSize", "width", "height", "coloredGameMessages",
             "targetFps", "renderThreads", "drawDistance", "showFps", "rememberUsername", "lastUsername",
-            "loginMusicEnabled", "resizableScale");
+            "loginMusicEnabled", "resizableScale", "supersample");
     private static String selectedFile;
     private static ClientConfiguration current;
 
@@ -43,6 +48,7 @@ public final class ClientConfiguration {
         values.putIfAbsent("lastUsername", "");
         values.putIfAbsent("loginMusicEnabled", "true");
         values.putIfAbsent("renderThreads", "auto");
+        values.putIfAbsent("supersample", "1");
         validate();
     }
 
@@ -82,6 +88,14 @@ public final class ClientConfiguration {
             }
         }
         return current;
+    }
+
+    /**
+     * Forgets the selected and loaded configuration so a regression fixture can select its own file.
+     */
+    static synchronized void reset() {
+        current = null;
+        selectedFile = null;
     }
 
     /**
@@ -340,6 +354,7 @@ public final class ClientConfiguration {
         for (String key : List.of("height", "defaultHeight")) integer(key, 503, 32768);
         integer("targetFps", 1, 1000);
         renderThreads(16);
+        integer("supersample", 1, MAX_SUPERSAMPLE);
         integer("drawDistance", 0, 27);
         integer("brightness", 1, 4);
         integer("musicVolume", 0, 4);

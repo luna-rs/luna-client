@@ -44,7 +44,8 @@ public final class NativePerformance {
                     + System.getProperty("java.vm.name") + "; " + System.getProperty("os.name") + " "
                     + System.getProperty("os.arch");
             String settings = "native; framebuffer=" + applet.getContentWidth() + "x" + applet.getContentHeight()
-                    + "; renderThreads=" + ParallelRasterizer.getThreadCount();
+                    + "; renderThreads=" + ParallelRasterizer.getThreadCount()
+                    + "; supersample=" + SceneSupersampler.factor();
             if (applet instanceof client game) {
                 settings += "; clientSize=" + game.clientSize + "; viewport=" + game.layout.viewport.width
                         + "x" + game.layout.viewport.height;

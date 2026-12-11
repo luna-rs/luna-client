@@ -49,7 +49,8 @@ public final class BrowserPerformance {
         if ("start".equals(action)) {
             String settings = "browser; backend=" + (BrowserFramePresenter.isWasmGC() ? "wasm" : "js")
                     + "; framebuffer=" + applet.getContentWidth() + "x" + applet.getContentHeight()
-                    + "; renderThreads=1; framePacing=" + (BrowserFrameClock.enabled() ? "raf" : "timer");
+                    + "; renderThreads=1; framePacing=" + (BrowserFrameClock.enabled() ? "raf" : "timer")
+                    + "; supersample=" + SceneSupersampler.factor();
             if (applet instanceof client game) {
                 settings += "; clientSize=" + game.clientSize + "; viewport=" + game.layout.viewport.width
                         + "x" + game.layout.viewport.height;

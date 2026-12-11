@@ -16,6 +16,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class ParallelRasterizer {
 
     static final int MAX_THREADS = 16;
+    /**
+     * Largest world supersampling factor this renderer draws: the full range of the {@code supersample} setting.
+     */
+    static final int MAX_SUPERSAMPLE_FACTOR = luna.ClientConfiguration.MAX_SUPERSAMPLE;
     public static final int DEFAULT_THREAD_COUNT = resolveDefaultThreadCount();
     public static final int MIN_PARALLEL_PIXELS = 900 * 600;
     private static final int TYPE_GOURAUD_SPAN = 1;
@@ -47,6 +51,7 @@ public final class ParallelRasterizer {
     private static final Worker[] workers = new Worker[MAX_THREADS];
     private static int threadCount = Math.min(DEFAULT_THREAD_COUNT,
             Math.max(1, Runtime.getRuntime().availableProcessors()));
+    private static final Future<?>[] rowFutures = new Future<?>[MAX_THREADS - 1];
     private static ExecutorService executor;
     private static Frame frame;
 
@@ -66,7 +71,7 @@ public final class ParallelRasterizer {
      * Resolves {@code renderThreads=auto} to available virtual cores, clamped to {@code 1..MAX_THREADS}.
      */
     static int autoThreadCount() {
-        return Math.max(1, Math.min(MAX_THREADS, Runtime.getRuntime().availableProcessors()));
+        return Math.clamp(Runtime.getRuntime().availableProcessors(), 1, MAX_THREADS);
     }
 
     private static int resolveDefaultThreadCount() {
@@ -108,7 +113,7 @@ public final class ParallelRasterizer {
     static void begin(boolean allowParallel, int[] pixels, int width, int height, boolean force) {
         end();
         int lanes = force ? threadCount
-                : Math.min(threadCount, Math.max(1, Runtime.getRuntime().availableProcessors()));
+                : Math.clamp(Runtime.getRuntime().availableProcessors(), 1, threadCount);
         if (!allowParallel || lanes < 2 || pixels == null || width <= 0 || height <= 0
                 || (long) width * height > pixels.length
                 || !force && (long) width * height < MIN_PARALLEL_PIXELS)
@@ -171,8 +176,8 @@ public final class ParallelRasterizer {
         int minY = Math.min(yA, Math.min(yB, yC));
         int maxY = Math.max(yA, Math.max(yB, yC));
         if (minY == maxY || minY >= current.endY || maxY <= 0) return true;
-        int startY = minY < 0 ? 0 : minY;
-        int stopY = maxY > current.endY ? current.endY : maxY;
+        int startY = Math.max(minY, 0);
+        int stopY = Math.min(maxY, current.endY);
         if (startY >= stopY) return true;
         int alpha = ThreeDimensionalCanvas.anInt1531;
         if (!ThreeDimensionalCanvas.hClip) {
@@ -211,8 +216,8 @@ public final class ParallelRasterizer {
         int minY = Math.min(yA, Math.min(yB, yC));
         int maxY = Math.max(yA, Math.max(yB, yC));
         if (minY == maxY || minY >= current.endY || maxY <= 0) return true;
-        int startY = minY < 0 ? 0 : minY;
-        int stopY = maxY > current.endY ? current.endY : maxY;
+        int startY = Math.max(minY, 0);
+        int stopY = Math.min(maxY, current.endY);
         if (startY >= stopY) return true;
         int alpha = ThreeDimensionalCanvas.anInt1531;
         if (!ThreeDimensionalCanvas.hClip) {
@@ -251,8 +256,8 @@ public final class ParallelRasterizer {
         int minY = Math.min(yA, Math.min(yB, yC));
         int maxY = Math.max(yA, Math.max(yB, yC));
         if (minY == maxY || minY >= current.endY || maxY <= 0) return true;
-        int startY = minY < 0 ? 0 : minY;
-        int stopY = maxY > current.endY ? current.endY : maxY;
+        int startY = Math.max(minY, 0);
+        int stopY = Math.min(maxY, current.endY);
         if (startY >= stopY) return true;
         if (!ThreeDimensionalCanvas.hClip) {
             int minX = Math.min(xA, Math.min(xB, xC));
@@ -456,6 +461,44 @@ public final class ParallelRasterizer {
                     new int[ThreeDimensionalCanvas.lowMemory ? 16384 : 65536];
             allocated++;
         }
+    }
+
+    /**
+     * Work over a range of rows that is independent of every other row.
+     */
+    interface RowTask {
+        void run(int startRow, int endRow);
+    }
+
+    /**
+     * Splits {@code rows} into contiguous ranges, one per raster lane, runs them on the raster workers and the game
+     * thread, and returns once all are done. Runs one serial call when parallel drawing is off, only one processor is
+     * available, or a world frame is still recording. Game thread only.
+     */
+    static void forEachRowRange(int rows, RowTask task) {
+        int lanes = Math.min(Math.min(threadCount, Runtime.getRuntime().availableProcessors()), rows);
+        if (lanes < 2 || frame != null) {
+            task.run(0, rows);
+            return;
+        }
+        Throwable failure = null;
+        int submitted = 0;
+        try {
+            for (int lane = 1; lane < lanes; lane++) {
+                int start = rows * lane / lanes;
+                int end = rows * (lane + 1) / lanes;
+                rowFutures[lane - 1] = executor().submit(() -> task.run(start, end));
+                submitted++;
+            }
+        } catch (Throwable exception) {
+            failure = exception;
+        }
+        try {
+            task.run(0, rows / lanes);
+        } catch (Throwable exception) {
+            if (failure == null) failure = exception;
+        }
+        throwIfFailed(awaitFutures(rowFutures, submitted, failure));
     }
 
     private static ExecutorService executor() {

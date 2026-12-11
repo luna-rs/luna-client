@@ -5,7 +5,15 @@
 public class ThreeDimensionalCanvas extends Drawable {
 
 	static final int CLASSIC_PROJECTION_SCALE = 512;
+	/**
+	 * Widest screen x and x span the 16.16 fixed point edge walkers hold without overflowing.
+	 */
+	static final int MAX_EDGE_X = 32767;
+	private static final int MAX_SPLIT_DEPTH = 32;
+	private static final int FITS = -1;
+	private static final int OUTSIDE = -2;
 	static int projectionScale = CLASSIC_PROJECTION_SCALE;
+	private static int splitDepth;
 
 	public static boolean lowMemory = true;
 	public static boolean jagged = true;
@@ -317,7 +325,108 @@ public class ThreeDimensionalCanvas extends Drawable {
 		return (j << 16) + (k << 8) + l;
 	}
 
+	/**
+	 * Returns {@link #FITS} when a triangle fits the 16.16 fixed point edge walkers. Otherwise returns
+	 * {@link #OUTSIDE} when it misses the drawing area, or the widest edge to split it at: 0 for A-B, 1 for B-C and
+	 * 2 for C-A.
+	 */
+	private static int oversizedEdge(int yA, int yB, int yC, int xA, int xB, int xC) {
+		int minX = Math.min(xA, Math.min(xB, xC));
+		int maxX = Math.max(xA, Math.max(xB, xC));
+		if (minX >= -MAX_EDGE_X && maxX <= MAX_EDGE_X && (long) maxX - minX <= MAX_EDGE_X)
+			return FITS;
+		if (maxX < 0 || minX > Drawable.lastPixelX || Math.max(yA, Math.max(yB, yC)) < 0
+				|| Math.min(yA, Math.min(yB, yC)) >= Drawable.endY || splitDepth >= MAX_SPLIT_DEPTH)
+			return OUTSIDE;
+		long ab = Math.abs((long) xA - xB);
+		long bc = Math.abs((long) xB - xC);
+		long ca = Math.abs((long) xC - xA);
+		return ab >= bc && ab >= ca ? 0 : bc >= ca ? 1 : 2;
+	}
+
+	/**
+	 * Draws a triangle too wide for the edge walkers as two halves split at the midpoint of its widest edge, which
+	 * {@link #oversizedEdge} chose. Colours are interpolated linearly, as the rasterizer interpolates them.
+	 */
+	private static void splitGouraudTriangle(int edge, int yA, int yB, int yC, int xA, int xB, int xC, int cA, int cB,
+			int cC) {
+		if (edge == 1) {
+			splitGouraudTriangle(0, yB, yC, yA, xB, xC, xA, cB, cC, cA);
+			return;
+		}
+		if (edge == 2) {
+			splitGouraudTriangle(0, yC, yA, yB, xC, xA, xB, cC, cA, cB);
+			return;
+		}
+		int y = midpoint(yA, yB);
+		int x = midpoint(xA, xB);
+		int c = midpoint(cA, cB);
+		splitDepth++;
+		try {
+			gouraudTriangle(yA, y, yC, xA, x, xC, cA, c, cC);
+			gouraudTriangle(y, yB, yC, x, xB, xC, c, cB, cC);
+		} finally {
+			splitDepth--;
+		}
+	}
+
+	private static void splitFlatTriangle(int edge, int yA, int yB, int yC, int xA, int xB, int xC, int color) {
+		if (edge == 1) {
+			splitFlatTriangle(0, yB, yC, yA, xB, xC, xA, color);
+			return;
+		}
+		if (edge == 2) {
+			splitFlatTriangle(0, yC, yA, yB, xC, xA, xB, color);
+			return;
+		}
+		int y = midpoint(yA, yB);
+		int x = midpoint(xA, xB);
+		splitDepth++;
+		try {
+			flatTriangle(yA, y, yC, xA, x, xC, color);
+			flatTriangle(y, yB, yC, x, xB, xC, color);
+		} finally {
+			splitDepth--;
+		}
+	}
+
+	/**
+	 * Splits a textured triangle like {@link #splitGouraudTriangle}. The texture is mapped from the unchanged camera
+	 * space basis, so only the screen vertices and their shading change.
+	 */
+	private static void splitTextureTriangle(int edge, int yA, int yB, int yC, int xA, int xB, int xC, int cA, int cB,
+			int cC, int pX, int mX, int nX, int pY, int mY, int nY, int pZ, int mZ, int nZ, int texture) {
+		if (edge == 1) {
+			splitTextureTriangle(0, yB, yC, yA, xB, xC, xA, cB, cC, cA, pX, mX, nX, pY, mY, nY, pZ, mZ, nZ, texture);
+			return;
+		}
+		if (edge == 2) {
+			splitTextureTriangle(0, yC, yA, yB, xC, xA, xB, cC, cA, cB, pX, mX, nX, pY, mY, nY, pZ, mZ, nZ, texture);
+			return;
+		}
+		int y = midpoint(yA, yB);
+		int x = midpoint(xA, xB);
+		int c = midpoint(cA, cB);
+		splitDepth++;
+		try {
+			textureTriangle(yA, y, yC, xA, x, xC, cA, c, cC, pX, mX, nX, pY, mY, nY, pZ, mZ, nZ, texture);
+			textureTriangle(y, yB, yC, x, xB, xC, c, cB, cC, pX, mX, nX, pY, mY, nY, pZ, mZ, nZ, texture);
+		} finally {
+			splitDepth--;
+		}
+	}
+
+	private static int midpoint(int a, int b) {
+		return (int) ((long) a + b >> 1);
+	}
+
 	public static void gouraudTriangle(int i, int j, int k, int l, int i1, int j1, int k1, int l1, int i2) {
+		int oversized = oversizedEdge(i, j, k, l, i1, j1);
+		if (oversized != FITS) {
+			if (oversized != OUTSIDE)
+				splitGouraudTriangle(oversized, i, j, k, l, i1, j1, k1, l1, i2);
+			return;
+		}
 		if (ParallelRasterizer.recordGouraudTriangle(Drawable.pixels, i, j, k, l, i1, j1, k1, l1, i2))
 			return;
 		int j2 = 0;
@@ -814,6 +923,12 @@ public class ThreeDimensionalCanvas extends Drawable {
 	}
 
 	public static void flatTriangle(int i, int j, int k, int l, int i1, int j1, int k1) {
+		int oversized = oversizedEdge(i, j, k, l, i1, j1);
+		if (oversized != FITS) {
+			if (oversized != OUTSIDE)
+				splitFlatTriangle(oversized, i, j, k, l, i1, j1, k1);
+			return;
+		}
 		if (ParallelRasterizer.recordFlatTriangle(Drawable.pixels, i, j, k, l, i1, j1, k1))
 			return;
 		int l1 = 0;
@@ -1158,6 +1273,12 @@ public class ThreeDimensionalCanvas extends Drawable {
 
 	public static void textureTriangle(int i, int j, int k, int l, int i1, int j1, int k1, int l1, int i2, int j2, int k2,
 									   int l2, int i3, int j3, int k3, int l3, int i4, int j4, int k4) {
+		int oversized = oversizedEdge(i, j, k, l, i1, j1);
+		if (oversized != FITS) {
+			if (oversized != OUTSIDE)
+				splitTextureTriangle(oversized, i, j, k, l, i1, j1, k1, l1, i2, j2, k2, l2, i3, j3, k3, l3, i4, j4, k4);
+			return;
+		}
 		int ai[] = getTexels(k4);
 		aBoolean1529 = !aBooleanArray1541[k4];
 		k2 = j2 - k2;

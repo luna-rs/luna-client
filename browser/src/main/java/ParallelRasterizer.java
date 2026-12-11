@@ -8,6 +8,10 @@ public final class ParallelRasterizer {
     public static final int DEFAULT_THREAD_COUNT = 1;
     public static final int MIN_PARALLEL_PIXELS = 900 * 600;
     static final int MAX_THREADS = 16;
+    /**
+     * Largest world supersampling factor the browser draws. It rasterizes on one thread, so higher factors are too slow.
+     */
+    static final int MAX_SUPERSAMPLE_FACTOR = 2;
     static final int CLIPPED = 8;
     static final int JAGGED = 16;
     static final int LOW_MEMORY = 32;
@@ -42,6 +46,14 @@ public final class ParallelRasterizer {
     }
 
     public static void flushBeforeTextureChange() {
+    }
+
+    interface RowTask {
+        void run(int startRow, int endRow);
+    }
+
+    static void forEachRowRange(int rows, RowTask task) {
+        task.run(0, rows);
     }
 
     public static void shutdown() {
