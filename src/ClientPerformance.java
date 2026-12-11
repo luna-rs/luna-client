@@ -14,7 +14,8 @@ public final class ClientPerformance {
             "rasterization", "modelProcessing", "visibility"};
     private static final long SECOND = 1_000_000_000L;
     private static final int MAX_SECONDS = 120;
-    private static boolean enabled;
+    private static final Object LOCK = new Object();
+    private static volatile boolean enabled;
     private static boolean complete;
     private static String label = "", environment = "", configuration = "";
     private static long started, stopped, deadline, previousRender, previousPresentation;
@@ -37,32 +38,34 @@ public final class ClientPerformance {
      * Arms a bounded capture. Buffers are allocated once here, never in a frame's recording path.
      */
     public static void start(int seconds, String captureLabel, int fps, String runtime, String settings) {
-        int duration = Math.max(1, Math.min(MAX_SECONDS, seconds));
-        int capacity = duration * 240 + 32;
-        int stageCapacity = duration * 1000 + 32;
-        renderDurations = new long[capacity];
-        renderIntervals = new long[capacity];
-        presentationIntervals = new long[capacity];
-        activeDurations = new long[capacity];
-        stageDurations = new long[STAGES.length][stageCapacity];
-        stageCounts = new int[STAGES.length];
-        stageTotals = new long[STAGES.length];
-        stageCalls = new long[STAGES.length];
-        targetFps = Math.max(1, fps);
-        minimumObservedFps = maximumObservedFps = targetFps;
-        reducedRateLoops = 0;
-        label = captureLabel == null ? "" : captureLabel;
-        environment = runtime == null ? "" : runtime;
-        configuration = settings == null ? "" : settings;
-        renderCount = presentationCount = intervalCount = presentationIntervalCount = activeCount = 0;
-        droppedFrameSamples = 0;
-        updateCount = activeTotal = activePending = previousRender = previousPresentation = 0;
-        renderedInLoop = false;
-        complete = false;
-        started = System.nanoTime();
-        deadline = started + duration * SECOND;
-        stopped = 0;
-        enabled = true;
+        synchronized (LOCK) {
+            int duration = Math.max(1, Math.min(MAX_SECONDS, seconds));
+            int capacity = duration * 240 + 32;
+            int stageCapacity = duration * 1000 + 32;
+            renderDurations = new long[capacity];
+            renderIntervals = new long[capacity];
+            presentationIntervals = new long[capacity];
+            activeDurations = new long[capacity];
+            stageDurations = new long[STAGES.length][stageCapacity];
+            stageCounts = new int[STAGES.length];
+            stageTotals = new long[STAGES.length];
+            stageCalls = new long[STAGES.length];
+            targetFps = Math.max(1, fps);
+            minimumObservedFps = maximumObservedFps = targetFps;
+            reducedRateLoops = 0;
+            label = captureLabel == null ? "" : captureLabel;
+            environment = runtime == null ? "" : runtime;
+            configuration = settings == null ? "" : settings;
+            renderCount = presentationCount = intervalCount = presentationIntervalCount = activeCount = 0;
+            droppedFrameSamples = 0;
+            updateCount = activeTotal = activePending = previousRender = previousPresentation = 0;
+            renderedInLoop = false;
+            complete = false;
+            started = System.nanoTime();
+            deadline = started + duration * SECOND;
+            stopped = 0;
+            enabled = true;
+        }
     }
 
     public static boolean isEnabled() {
@@ -75,9 +78,12 @@ public final class ClientPerformance {
 
     public static void observeTargetFps(int fps) {
         if (!enabled) return;
-        minimumObservedFps = Math.min(minimumObservedFps, fps);
-        maximumObservedFps = Math.max(maximumObservedFps, fps);
-        if (fps < targetFps) reducedRateLoops++;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            minimumObservedFps = Math.min(minimumObservedFps, fps);
+            maximumObservedFps = Math.max(maximumObservedFps, fps);
+            if (fps < targetFps) reducedRateLoops++;
+        }
     }
 
     /**
@@ -93,13 +99,16 @@ public final class ClientPerformance {
 
     public static void addStageNanos(int stage, long nanos) {
         if (!enabled || stage < 0 || stage >= STAGES.length) return;
-        long duration = Math.max(0, nanos);
-        stageTotals[stage] += duration;
-        stageCalls[stage]++;
-        int index = stageCounts[stage];
-        if (index < stageDurations[stage].length) {
-            stageDurations[stage][index] = duration;
-            stageCounts[stage] = index + 1;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            long duration = Math.max(0, nanos);
+            stageTotals[stage] += duration;
+            stageCalls[stage]++;
+            int index = stageCounts[stage];
+            if (index < stageDurations[stage].length) {
+                stageDurations[stage][index] = duration;
+                stageCounts[stage] = index + 1;
+            }
         }
     }
 
@@ -112,39 +121,51 @@ public final class ClientPerformance {
      */
     public static void loopFinished(long loopStarted) {
         if (!enabled || loopStarted == 0) return;
-        long now = System.nanoTime();
-        long active = Math.max(0, now - loopStarted);
-        activeTotal += active;
-        activePending += active;
-        if (renderedInLoop) {
-            if (activeCount < activeDurations.length) activeDurations[activeCount++] = activePending;
-            else droppedFrameSamples++;
-            activePending = 0;
-            renderedInLoop = false;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            long now = System.nanoTime();
+            long active = Math.max(0, now - loopStarted);
+            activeTotal += active;
+            activePending += active;
+            if (renderedInLoop) {
+                if (activeCount < activeDurations.length) activeDurations[activeCount++] = activePending;
+                else droppedFrameSamples++;
+                activePending = 0;
+                renderedInLoop = false;
+            }
+            if (now >= deadline) stop();
         }
-        if (now >= deadline) stop();
     }
 
     public static void updated(int count) {
-        if (enabled) updateCount += count;
+        if (!enabled || count == 0) return;
+        synchronized (LOCK) {
+            if (enabled) updateCount += count;
+        }
     }
 
     public static long frameStarted() {
         if (!enabled) return 0;
-        long now = System.nanoTime();
-        if (previousRender != 0 && intervalCount < renderIntervals.length) {
-            renderIntervals[intervalCount++] = now - previousRender;
+        synchronized (LOCK) {
+            if (!enabled) return 0;
+            long now = System.nanoTime();
+            if (previousRender != 0 && intervalCount < renderIntervals.length) {
+                renderIntervals[intervalCount++] = now - previousRender;
+            }
+            previousRender = now;
+            return now;
         }
-        previousRender = now;
-        return now;
     }
 
     public static void frameRendered(long frameStarted) {
         if (!enabled || frameStarted == 0) return;
-        if (renderCount < renderDurations.length) renderDurations[renderCount] = System.nanoTime() - frameStarted;
-        else droppedFrameSamples++;
-        renderCount++;
-        renderedInLoop = true;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            if (renderCount < renderDurations.length) renderDurations[renderCount] = System.nanoTime() - frameStarted;
+            else droppedFrameSamples++;
+            renderCount++;
+            renderedInLoop = true;
+        }
     }
 
     /**
@@ -152,26 +173,32 @@ public final class ClientPerformance {
      */
     public static void presented() {
         if (!enabled) return;
-        long now = System.nanoTime();
-        if (previousPresentation != 0 && presentationIntervalCount < presentationIntervals.length) {
-            presentationIntervals[presentationIntervalCount++] = now - previousPresentation;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            long now = System.nanoTime();
+            if (previousPresentation != 0 && presentationIntervalCount < presentationIntervals.length) {
+                presentationIntervals[presentationIntervalCount++] = now - previousPresentation;
+            }
+            previousPresentation = now;
+            presentationCount++;
         }
-        previousPresentation = now;
-        presentationCount++;
     }
 
     public static void stop() {
-        if (!enabled) return;
-        stopped = System.nanoTime();
-        enabled = false;
-        complete = true;
+        synchronized (LOCK) {
+            if (!enabled) return;
+            stopped = System.nanoTime();
+            enabled = false;
+            complete = true;
+        }
     }
 
     /**
      * Produces summary percentiles and raw frame samples after capture; sorting never occurs in a live frame.
      */
     public static String json() {
-        if (renderDurations == null) return "{\"state\":\"idle\"}";
+        synchronized (LOCK) {
+            if (renderDurations == null) return "{\"state\":\"idle\"}";
         long end = stopped == 0 ? System.nanoTime() : stopped;
         double seconds = Math.max(1, end - started) / (double) SECOND;
         StringBuilder json = new StringBuilder(32_768);
@@ -224,6 +251,7 @@ public final class ClientPerformance {
         json.append(",\"renderProcessing\":");
         appendSamples(json, renderDurations, Math.min(renderCount, renderDurations.length));
         return json.append("}}").toString();
+        }
     }
 
     private static String summary(long[] samples, int count) {

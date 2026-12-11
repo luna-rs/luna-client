@@ -53,8 +53,16 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	private final Object presentLock = new Object();
 	private BufferedImage presentationBuffer;
 	private BufferedImage pendingFrameSource;
+	private BufferedImage pendingAsyncBuffer;
+	private BufferedImage spareBackBuffer;
+	private Graphics spareGraphics;
 	private long presentationGeneration;
 	private long pendingPresentationGeneration;
+	private final Object asyncPresentLock = new Object();
+	private BufferedImage asyncPresentBuffer;
+	private boolean asyncPresentBusy;
+	private boolean asyncPresenterStopped;
+	private Thread asyncPresenterThread;
 
 	public int mouseX;
 	public int mouseY;
@@ -126,6 +134,7 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 		frame.setMinimumContentSize(MIN_CONTENT_WIDTH, MIN_CONTENT_HEIGHT);
 		// discard resize events from before this rebuild; the size we just set is the current one
 		resizedWidth = resizedHeight = -1;
+		drainAsyncPresentation();
 		screenGraphics = luna.ClientStartup.hidden() ? null : frame.getGraphics();
 		ensureBackBuffer();
 	}
@@ -135,17 +144,29 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	 * frame on the game thread. A new buffer is blank, so everything is flagged to be drawn again.
 	 */
 	public void ensureBackBuffer() {
+		int w = getContentWidth();
+		int h = getContentHeight();
+		if (w <= 0 || h <= 0) {
+			w = width;
+			h = height;
+		}
+		BufferedImage old = backBuffer;
+		if (old != null && old.getWidth() == w && old.getHeight() == h
+				&& (screenGraphics != null || luna.ClientStartup.hidden())) {
+			return;
+		}
+		drainAsyncPresentation();
 		synchronized (presentLock) {
 			if (screenGraphics == null && !luna.ClientStartup.hidden()) {
 				screenGraphics = getParentComponent().getGraphics();
 			}
-			int w = getContentWidth();
-			int h = getContentHeight();
+			w = getContentWidth();
+			h = getContentHeight();
 			if (w <= 0 || h <= 0) {
 				w = width;
 				h = height;
 			}
-			BufferedImage old = backBuffer;
+			old = backBuffer;
 			if (old != null && old.getWidth() == w && old.getHeight() == h) {
 				return;
 			}
@@ -154,6 +175,9 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 			Graphics g = buffer.createGraphics();
 			backBuffer = buffer;
 			graphics = g;
+			spareBackBuffer = null;
+			spareGraphics = null;
+			pendingAsyncBuffer = null;
 			if (old != null) {
 				needsUIRedraw();
 			}
@@ -161,15 +185,180 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	}
 
 	/**
+	 * Returns whether rendering may swap between two full-window back buffers for async presentation.
+	 */
+	protected boolean supportsAsyncBufferSwap() {
+		return false;
+	}
+
+	/**
 	 * Copies the back buffer to the window. This is the only place the game output reaches the screen.
 	 */
 	public void presentBackBuffer() {
+		if (Thread.currentThread() == scheduledRenderThread) {
+			return;
+		}
+		drainAsyncPresentation();
 		synchronized (presentLock) {
 			if (Thread.currentThread() == scheduledRenderThread) {
 				return;
 			}
 			presentationGeneration++;
 			presentFrame(backBuffer);
+		}
+	}
+
+	private boolean presentFrameSync(BufferedImage buffer) {
+		drainAsyncPresentation();
+		return presentFrame(buffer);
+	}
+
+	private boolean submitAsyncPresentation() {
+		if (luna.ClientStartup.hidden()) {
+			return false;
+		}
+		drainAsyncPresentation();
+		BufferedImage completed = swapBackBuffers();
+		if (completed == null) {
+			return false;
+		}
+		return submitBufferAsync(completed);
+	}
+
+	private BufferedImage swapBackBuffers() {
+		synchronized (presentLock) {
+			BufferedImage completed = backBuffer;
+			if (completed == null) {
+				return null;
+			}
+			if (spareBackBuffer == null || spareBackBuffer.getWidth() != completed.getWidth()
+					|| spareBackBuffer.getHeight() != completed.getHeight()) {
+				spareBackBuffer = new BufferedImage(completed.getWidth(), completed.getHeight(), BufferedImage.TYPE_INT_RGB);
+				spareGraphics = spareBackBuffer.createGraphics();
+			}
+			BufferedImage next = spareBackBuffer;
+			Graphics nextGraphics = spareGraphics;
+			spareBackBuffer = completed;
+			spareGraphics = graphics;
+			backBuffer = next;
+			graphics = nextGraphics;
+			return completed;
+		}
+	}
+
+	private boolean submitBufferAsync(BufferedImage completed) {
+		if (luna.ClientStartup.hidden()) {
+			return false;
+		}
+		if (screenGraphics == null) {
+			screenGraphics = getParentComponent().getGraphics();
+		}
+		if (screenGraphics == null) {
+			return false;
+		}
+		ensureAsyncPresenterStarted();
+		synchronized (asyncPresentLock) {
+			if (asyncPresenterStopped) {
+				return presentFrame(completed);
+			}
+			boolean interrupted = false;
+			while (asyncPresentBusy && !asyncPresenterStopped) {
+				try {
+					asyncPresentLock.wait();
+				} catch (InterruptedException exception) {
+					interrupted = true;
+				}
+			}
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+			if (asyncPresenterStopped) {
+				return presentFrame(completed);
+			}
+			asyncPresentBuffer = completed;
+			asyncPresentBusy = true;
+			asyncPresentLock.notifyAll();
+			return true;
+		}
+	}
+
+	private void ensureAsyncPresenterStarted() {
+		synchronized (asyncPresentLock) {
+			if (asyncPresenterThread != null || asyncPresenterStopped) {
+				return;
+			}
+			Thread thread = new Thread(this::asyncPresenterLoop, "Luna presenter");
+			thread.setDaemon(true);
+			thread.setPriority(Thread.NORM_PRIORITY);
+			asyncPresenterThread = thread;
+			thread.start();
+		}
+	}
+
+	private void asyncPresenterLoop() {
+		while (true) {
+			BufferedImage buffer;
+			synchronized (asyncPresentLock) {
+				while (asyncPresentBuffer == null && !asyncPresenterStopped) {
+					try {
+						asyncPresentLock.wait();
+					} catch (InterruptedException ignored) {
+					}
+				}
+				if (asyncPresenterStopped && asyncPresentBuffer == null) {
+					return;
+				}
+				buffer = asyncPresentBuffer;
+				asyncPresentBuffer = null;
+			}
+			try {
+				boolean sameSize = (resizedWidth <= 0 || resizedWidth == buffer.getWidth())
+						&& (resizedHeight <= 0 || resizedHeight == buffer.getHeight());
+				if (sameSize) {
+					presentFrame(buffer);
+				}
+			} catch (Throwable exception) {
+				exception.printStackTrace();
+			} finally {
+				synchronized (asyncPresentLock) {
+					asyncPresentBusy = false;
+					asyncPresentLock.notifyAll();
+				}
+			}
+		}
+	}
+
+	private void drainAsyncPresentation() {
+		synchronized (asyncPresentLock) {
+			boolean interrupted = false;
+			while (asyncPresentBusy && !asyncPresenterStopped) {
+				try {
+					asyncPresentLock.wait();
+				} catch (InterruptedException exception) {
+					interrupted = true;
+				}
+			}
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+	}
+
+	private void shutdownAsyncPresentation() {
+		Thread presenter;
+		synchronized (asyncPresentLock) {
+			asyncPresenterStopped = true;
+			asyncPresentBuffer = null;
+			asyncPresentBusy = false;
+			presenter = asyncPresenterThread;
+			asyncPresentLock.notifyAll();
+		}
+		if (presenter != null && presenter != Thread.currentThread()) {
+			try {
+				presenter.join(2000L);
+			} catch (InterruptedException exception) {
+				Thread.currentThread().interrupt();
+			}
 		}
 	}
 
@@ -225,6 +414,7 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	 * Refreshes the visible window after its launcher's splash has finished.
 	 */
 	public final void startupRevealed() {
+		drainAsyncPresentation();
 		if (frame != null) screenGraphics = frame.getGraphics();
 		clearBackground = true;
 		needsUIRedraw();
@@ -234,6 +424,25 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	 * Freezes the completed pixels so game updates can safely draw loading progress before presentation.
 	 */
 	private boolean queueFrame() {
+		if (supportsAsyncBufferSwap()) {
+			drainAsyncPresentation();
+			BufferedImage completed;
+			synchronized (presentLock) {
+				if (backBuffer == null || screenGraphics == null && !luna.ClientStartup.hidden()) {
+					return false;
+				}
+			}
+			completed = swapBackBuffers();
+			if (completed == null) {
+				return false;
+			}
+			synchronized (presentLock) {
+				pendingAsyncBuffer = completed;
+				pendingFrameSource = backBuffer;
+				pendingPresentationGeneration = presentationGeneration;
+				return true;
+			}
+		}
 		synchronized (presentLock) {
 			BufferedImage source = backBuffer;
 			if (source == null || screenGraphics == null && !luna.ClientStartup.hidden())
@@ -246,6 +455,7 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 			long started = ClientPerformance.begin(ClientPerformance.FRAMEBUFFER_COPY);
 			System.arraycopy(sourcePixels, 0, presentationPixels, 0, sourcePixels.length);
 			ClientPerformance.end(ClientPerformance.FRAMEBUFFER_COPY, started);
+			pendingAsyncBuffer = null;
 			pendingFrameSource = source;
 			pendingPresentationGeneration = presentationGeneration;
 			return true;
@@ -267,6 +477,7 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	private void discardQueuedFrame() {
 		synchronized (presentLock) {
 			pendingFrameSource = null;
+			pendingAsyncBuffer = null;
 		}
 	}
 
@@ -280,6 +491,32 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 	}
 
 	private boolean presentQueuedFrame() {
+		BufferedImage asyncCandidate = null;
+		boolean drainSync = false;
+		synchronized (presentLock) {
+			if (pendingAsyncBuffer != null) {
+				if (!queuedFrameIsValid()) {
+					pendingAsyncBuffer = null;
+					pendingFrameSource = null;
+					return false;
+				}
+				asyncCandidate = pendingAsyncBuffer;
+				pendingAsyncBuffer = null;
+				pendingFrameSource = null;
+			} else if (queuedFrameIsValid()) {
+				drainSync = true;
+			}
+		}
+		if (asyncCandidate != null) {
+			return submitBufferAsync(asyncCandidate);
+		}
+		if (!drainSync) {
+			synchronized (presentLock) {
+				pendingFrameSource = null;
+			}
+			return false;
+		}
+		drainAsyncPresentation();
 		synchronized (presentLock) {
 			boolean presented = queuedFrameIsValid() && presentFrame(presentationBuffer);
 			pendingFrameSource = null;
@@ -417,7 +654,9 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 				long renderFinished = System.nanoTime();
 				if (scheduler.presentationDeadlineReached(renderFinished)) {
 					scheduler.frameRendered(renderFinished);
-					boolean presented = presentFrame(backBuffer);
+					boolean presented = supportsAsyncBufferSwap()
+							? submitAsyncPresentation()
+							: presentFrameSync(backBuffer);
 					scheduler.frameCompleted(System.nanoTime(), presented);
 					fps = scheduler.getFramesPerSecond();
 				} else if (queueFrame()) {
@@ -466,6 +705,7 @@ public class JagApplet extends Applet implements Runnable, MouseListener, MouseM
 
 	public void exit(boolean flag) {
 		gameState = -2;
+		shutdownAsyncPresentation();
 		cleanupShutdown();
 		if (flag)
 			return;
