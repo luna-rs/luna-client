@@ -57,20 +57,24 @@ public final class BrowserClientMain {
             ParallelRasterizer.setThreadCount(1);
             client game = new client();
             game.start(765, 503);
+        } catch (BrowserConfiguration.OutdatedPageException exception) {
+            clientUpdateRequired();
         } catch (Exception exception) {
             exception.printStackTrace();
-            showStatus(exception.toString());
+            clientFailed();
         }
     }
 
     public static void clientReady() {
         System.out.println("TeaVM client ready in " + (System.currentTimeMillis() - startedAt) + " ms");
-        showStatus("Client running");
+        showReady();
     }
 
-    public static void clientFailed() {
-        showStatus("Client could not load; see startup log");
-    }
+    @JSBody(script = "window.LunaClientScreen.failed('Unable to load the game.');")
+    public static native void clientFailed();
+
+    @JSBody(script = "window.LunaClientScreen.updateRequired();")
+    public static native void clientUpdateRequired();
 
     @JSBody(params = {"host", "port", "websocketUrl"}, script = """
             var config = window.LUNA_CLIENT_CONFIG;
@@ -79,6 +83,6 @@ public final class BrowserClientMain {
             """)
     private static native boolean configurationMatches(String host, int port, String websocketUrl);
 
-    @JSBody(params = "message", script = "document.getElementById('status').textContent = message;")
-    private static native void showStatus(String message);
+    @JSBody(script = "window.LunaClientScreen.ready();")
+    private static native void showReady();
 }

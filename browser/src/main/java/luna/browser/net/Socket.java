@@ -1,5 +1,6 @@
 package luna.browser.net;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -35,8 +36,11 @@ public final class Socket {
         }
 
         @Override
-        public int available() {
-            return closed ? 0 : BrowserIO.available(state);
+        public int available() throws IOException {
+            if (closed) return 0;
+            int available = BrowserIO.available(state);
+            if (available < 0) throw new EOFException("Browser game socket closed.");
+            return available;
         }
 
         @Override

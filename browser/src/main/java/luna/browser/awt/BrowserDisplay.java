@@ -68,6 +68,9 @@ public final class BrowserDisplay {
     @JSBody(script = "return window.LunaBrowser.availableHeight();")
     public static native int availableHeight();
 
+    @JSBody(params = "size", script = "return window.LunaBrowser.drawableSize(size);")
+    public static native int drawableSize(int size);
+
     @JSBody(script = "return document.hidden;")
     public static native boolean hidden();
 

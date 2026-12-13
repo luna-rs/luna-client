@@ -23,8 +23,9 @@ public final class BrowserConfiguration {
     public static void load() throws IOException {
         if (contents != null) return;
         String sha256 = propertiesSha256();
-        if (sha256 == null || !sha256.matches("[a-f0-9]{64}"))
-            throw new IOException("The page contains outdated client files. Reload the page to update the client.");
+        if (sha256 == null || !sha256.matches("[a-f0-9]{64}")) {
+            throw new OutdatedPageException();
+        }
         byte[] bytes = BrowserIO.fetchCheckedBytes("client.properties", sha256);
         if (bytes.length == 0 || bytes.length > 65536)
             throw new IOException("The selected browser client.properties is empty or oversized.");
@@ -36,6 +37,17 @@ public final class BrowserConfiguration {
             return typeof checksum === 'string' ? checksum : null;
             """)
     private static native String propertiesSha256();
+
+    /**
+     * Indicates that the page predates the browser client's profile manifest.
+     *
+     * @author lare96
+     */
+    public static final class OutdatedPageException extends IOException {
+        private OutdatedPageException() {
+            super("The page contains outdated client files.");
+        }
+    }
 
     public static String contents() {
         if (contents == null) throw new IllegalStateException("Browser client.properties must load before the client.");

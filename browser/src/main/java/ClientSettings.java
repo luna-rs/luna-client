@@ -14,9 +14,13 @@ public final class ClientSettings {
     public static final int DEFAULT_WIDTH = 765;
     public static final int DEFAULT_HEIGHT = 503;
     public int clientSize = BrowserDisplay.initialMode();
-    public int width = clampWidth(BrowserDisplay.availableWidth());
-    public int height = clampHeight(BrowserDisplay.availableHeight());
+    public int width;
+    public int height;
     public boolean coloredGameMessages = ClientConfiguration.get().bool("coloredGameMessages");
+
+    public ClientSettings() {
+        resetResizableSize();
+    }
 
     public static ClientSettings load() {
         return new ClientSettings();
@@ -33,8 +37,8 @@ public final class ClientSettings {
     }
 
     public void resetResizableSize() {
-        width = clampWidth(BrowserDisplay.availableWidth());
-        height = clampHeight(BrowserDisplay.availableHeight());
+        width = BrowserDisplay.drawableSize(clampWidth(BrowserDisplay.availableWidth()));
+        height = BrowserDisplay.drawableSize(clampHeight(BrowserDisplay.availableHeight()));
     }
 
     public static int clampWidth(int width) {

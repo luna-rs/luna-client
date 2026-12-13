@@ -81,40 +81,74 @@ public final class BrowserIO {
                 var url = new URL(endpoint, location.href);
                 var socket = new WebSocket(url);
                 socket.binaryType = 'arraybuffer';
-                var state = {socket: socket, queue: [], offset: 0, closed: false, waiting: [],
-                    receivedBytes:0, sentBytes:0};
-                window._lunaSocket = state;
-                var completed = false;
+                var state = {socket: socket, queue: [], offset: 0, queuedBytes: 0, closed: false,
+                    disposed: false, failure: null, waiting: [], receivedBytes: 0, sentBytes: 0};
                 var finish = function(error) {
-                    if (!completed) {
-                        completed = true;
-                        clearTimeout(timer);
-                        callback(error ? null : state, error);
-                    }
+                    if (!callback) return;
+                    var deliver = callback;
+                    callback = null;
+                    clearTimeout(timer);
+                    deliver(error ? null : state, error);
                 };
                 var notify = function() {
                     var waiting = state.waiting.splice(0);
                     waiting.forEach(function(waiter) { waiter(); });
                 };
+                var detach = function() {
+                    socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+                    window.removeEventListener('pagehide', onPageHide);
+                    if (window._lunaSocket === state) window._lunaSocket = null;
+                };
+                var onPageHide = function() { state.dispose(); };
+                state.dispose = function(error, code, reason) {
+                    if (state.disposed) return;
+                    state.disposed = true;
+                    state.closed = true;
+                    state.failure = error || null;
+                    state.queue.length = state.offset = state.queuedBytes = 0;
+                    detach();
+                    try {
+                        if (code === undefined) socket.close();
+                        else socket.close(code, reason);
+                    } finally {
+                        try {
+                            finish(error || 'Browser game socket closed');
+                        } finally {
+                            notify();
+                        }
+                    }
+                };
                 var timer = setTimeout(function() {
-                    finish('Browser gateway connection timed out'); socket.close();
+                    state.dispose('Browser gateway connection timed out');
                 }, 30000);
                 socket.onopen = function() { finish(null); };
                 socket.onmessage = function(event) {
-                    state.receivedBytes += event.data.byteLength;
-                    var queued = state.queue.reduce(function(count, data) { return count + data.length; }, 0);
-                    if (queued - state.offset + event.data.byteLength > 8 * 1024 * 1024) {
-                        state.closed = true;
-                        socket.close(1009, 'Game receive queue exceeded its limit');
-                        notify();
+                    var size = event.data.byteLength;
+                    if (state.closed || !size) return;
+                    if (state.queuedBytes + size > 8 * 1024 * 1024) {
+                        state.dispose('Browser socket receive queue is full', 4009, 'Game receive queue exceeded its limit');
                         return;
                     }
-                    state.queue.push(new Int8Array(event.data)); notify();
+                    state.receivedBytes += size;
+                    state.queuedBytes += size;
+                    state.queue.push(new Int8Array(event.data));
+                    notify();
                 };
-                socket.onerror = function() { finish('Unable to connect to browser networking gateway'); };
-                socket.onclose = function() {
-                    state.closed = true; finish('Browser networking gateway closed'); notify();
+                socket.onerror = function() {
+                    if (callback) state.dispose('Unable to connect to browser networking gateway');
                 };
+                socket.onclose = function(event) {
+                    // Keep received bytes so the client can read the peer's final reply before EOF.
+                    state.closed = true;
+                    detach();
+                    try {
+                        finish('Browser networking gateway closed (' + event.code + ')');
+                    } finally {
+                        notify();
+                    }
+                };
+                window._lunaSocket = state;
+                window.addEventListener('pagehide', onPageHide);
             } catch (error) {
                 callback(null, String(error));
             }
@@ -140,16 +174,18 @@ public final class BrowserIO {
                 callback(data, error);
             };
             var poll = function() {
-                while (state.queue.length && state.offset >= state.queue[0].length) {
-                    state.queue.shift(); state.offset = 0;
-                }
                 if (state.queue.length) {
                     var first = state.queue[0];
                     var count = Math.min(length, first.length - state.offset);
                     var data = first.subarray(state.offset, state.offset + count);
                     state.offset += count;
+                    state.queuedBytes -= count;
+                    if (state.offset === first.length) {
+                        state.queue.shift();
+                        state.offset = 0;
+                    }
                     finish(data, null);
-                } else if (state.closed) finish(null, null);
+                } else if (state.closed) finish(null, state.failure);
                 else state.waiting.push(poll);
             };
             if (timeout > 0) timer = setTimeout(function() {
@@ -160,7 +196,7 @@ public final class BrowserIO {
     private static native void receive(JSObject state, int length, int timeout, Completion callback);
 
     @JSBody(params = "state", script = """
-            return state.queue.reduce(function(count, data) { return count + data.length; }, 0) - state.offset;
+            return state.queuedBytes || (state.closed ? -1 : 0);
             """)
     public static native int available(JSObject state);
 
@@ -181,7 +217,7 @@ public final class BrowserIO {
             try {
                 if (state.closed || state.socket.readyState !== WebSocket.OPEN) return 'Browser socket is closed';
                 if (state.socket.bufferedAmount + data.length > 1024 * 1024) {
-                    state.socket.close(1009, 'Game send queue exceeded its limit');
+                    state.dispose('Browser socket send queue is full', 4009, 'Game send queue exceeded its limit');
                     return 'Browser socket send queue is full';
                 }
                 state.socket.send(data);
@@ -191,8 +227,14 @@ public final class BrowserIO {
             """)
     private static native String send(JSObject state, JSObject data);
 
-    @JSBody(params = "state", script = "state.socket.close();")
+    @JSBody(params = "state", script = "state.dispose();")
     public static native void close(JSObject state);
+
+    /**
+     * Releases the current transport when the browser game loop exits.
+     */
+    @JSBody(script = "var state = window._lunaSocket; if (state) state.dispose();")
+    public static native void closeCurrentSocket();
 
     @JSBody(script = """
             try {

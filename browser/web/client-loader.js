@@ -2,7 +2,6 @@
 (() => {
     'use strict';
     const requested = new URLSearchParams(location.search).get('backend') || 'auto';
-    const status = document.getElementById('status');
     const asset = source => typeof window.LunaAssetUrl === 'function' ? window.LunaAssetUrl(source) : source;
 
     function script(source) {
@@ -45,14 +44,14 @@
                 }
             }
         } catch (error) {
-            status.textContent = 'Client code could not load; see startup log';
+            window.LunaClientScreen.failed('Unable to prepare the game.');
             console.error(error);
             return;
         }
         try {
             await window.codeLoaded();
         } catch (error) {
-            status.textContent = 'Client could not start; see startup log';
+            window.LunaClientScreen.failed('Unable to start the game.');
             console.error(error);
         }
     }

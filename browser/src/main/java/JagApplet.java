@@ -5,6 +5,7 @@ import luna.browser.awt.Component;
 import luna.browser.awt.Font;
 import luna.browser.awt.Graphics;
 import luna.browser.awt.image.BufferedImage;
+import luna.browser.io.BrowserIO;
 
 /**
  * Runs the unchanged client lifecycle and software rendering against a browser canvas.
@@ -43,6 +44,8 @@ public class JagApplet extends Applet implements Runnable {
     private boolean rendering;
     private int contentWidth = MIN_CONTENT_WIDTH, contentHeight = MIN_CONTENT_HEIGHT;
     private int pendingWidth = -1, pendingHeight = -1, pendingMode = -1;
+    private int pendingLayoutWidth, pendingLayoutHeight;
+    private int layoutWidth, layoutHeight;
 
     public void start(int width, int height) {
         this.width = MIN_CONTENT_WIDTH;
@@ -53,12 +56,20 @@ public class JagApplet extends Applet implements Runnable {
     }
 
     public void rebuildFrame(int width, int height, boolean resizable) {
-        width = resizable ? ClientSettings.clampWidth(width) : MIN_CONTENT_WIDTH;
-        height = resizable ? ClientSettings.clampHeight(height) : MIN_CONTENT_HEIGHT;
+        if (resizable) {
+            layoutWidth = ClientSettings.clampWidth(BrowserDisplay.availableWidth());
+            layoutHeight = ClientSettings.clampHeight(BrowserDisplay.availableHeight());
+            width = client.settings.width = BrowserDisplay.drawableSize(layoutWidth);
+            height = client.settings.height = BrowserDisplay.drawableSize(layoutHeight);
+        } else {
+            width = MIN_CONTENT_WIDTH;
+            height = MIN_CONTENT_HEIGHT;
+        }
         contentWidth = width;
         contentHeight = height;
         if (this instanceof client game) {
             game.clientSize = resizable ? 1 : 0;
+            if (resizable) game.setBrowserLayoutSize(layoutWidth, layoutHeight);
             game.clientWidth = width;
             game.clientHeight = height;
         }
@@ -198,7 +209,11 @@ public class JagApplet extends Applet implements Runnable {
             }
             exit(true);
         } catch (Throwable failure) {
-            BrowserFrameClock.stop();
+            try {
+                stopBrowserLoop();
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+            }
             failure.printStackTrace();
             luna.browser.BrowserDiagnostics.report(failure);
             BrowserClientMain.clientFailed();
@@ -220,10 +235,6 @@ public class JagApplet extends Applet implements Runnable {
         if (pendingMode != -1) {
             int mode = pendingMode;
             pendingMode = -1;
-            if (mode == 1) {
-                client.settings.width = ClientSettings.clampWidth(BrowserDisplay.availableWidth());
-                client.settings.height = ClientSettings.clampHeight(BrowserDisplay.availableHeight());
-            }
             game.toggleSize(mode);
         }
         int nextWidth = pendingWidth, nextHeight = pendingHeight;
@@ -231,13 +242,16 @@ public class JagApplet extends Applet implements Runnable {
         if (game.clientSize == 1 && nextWidth > 0 && nextHeight > 0) {
             nextWidth = ClientSettings.clampWidth(nextWidth);
             nextHeight = ClientSettings.clampHeight(nextHeight);
-            if (nextWidth != contentWidth || nextHeight != contentHeight) {
-                contentWidth = nextWidth;
-                contentHeight = nextHeight;
+            int nextLayoutWidth = ClientSettings.clampWidth(pendingLayoutWidth);
+            int nextLayoutHeight = ClientSettings.clampHeight(pendingLayoutHeight);
+            if (nextWidth != contentWidth || nextHeight != contentHeight
+                    || nextLayoutWidth != layoutWidth || nextLayoutHeight != layoutHeight) {
+                contentWidth = client.settings.width = nextWidth;
+                contentHeight = client.settings.height = nextHeight;
+                layoutWidth = nextLayoutWidth;
+                layoutHeight = nextLayoutHeight;
                 if (frame != null) frame.setContentSize(nextWidth, nextHeight);
-                resizedWidth = nextWidth;
-                resizedHeight = nextHeight;
-                game.checkSize();
+                game.resizeBrowserCanvas(nextWidth, nextHeight, layoutWidth, layoutHeight);
                 ensureBackBuffer();
             }
         }
@@ -307,9 +321,20 @@ public class JagApplet extends Applet implements Runnable {
     }
 
     public void exit(boolean flag) {
-        BrowserFrameClock.stop();
+        try {
+            stopBrowserLoop();
+        } finally {
+            cleanupShutdown();
+        }
+    }
+
+    private void stopBrowserLoop() {
         gameState = -2;
-        cleanupShutdown();
+        try {
+            BrowserIO.closeCurrentSocket();
+        } finally {
+            BrowserFrameClock.stop();
+        }
     }
     public void start() { gameState = 0; stopDeadline = 0; }
     public void stop() { gameState = 1; stopDeadline = System.nanoTime() + 4_000_000_000L; }
@@ -335,6 +360,9 @@ public class JagApplet extends Applet implements Runnable {
         if (type == 7) {
             pendingWidth = x;
             pendingHeight = y;
+            // The resize event carries framebuffer dimensions and CSS layout dimensions.
+            pendingLayoutWidth = keyCode;
+            pendingLayoutHeight = character;
         } else if (type == 8) {
             pendingMode = x == 1 ? 1 : 0;
         } else if (type == 9) {
@@ -373,6 +401,10 @@ public class JagApplet extends Applet implements Runnable {
             if (value > 0 && value < keyStatus.length) keyStatus[value] = pressed ? 1 : 0;
             if (pressed && value > 4) { inputBuffer[anInt35] = value; anInt35 = anInt35 + 1 & 127; }
         }
+    }
+
+    protected void clientUpdateRequired() {
+        BrowserClientMain.clientUpdateRequired();
     }
 
     public void drawLoadingText(int percent, String text) {

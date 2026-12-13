@@ -26,10 +26,10 @@
                     <canvas id="game" width="765" height="503" tabindex="0" aria-label="Game client"></canvas>
                 </div>
                 <div id="launch-screen" class="launch-screen">
-                    <button id="reload-client" class="stone-button" type="button" hidden>Reload client</button>
-                    <p id="status" role="status" aria-live="polite">Preparing game…</p>
+                    <p id="status" data-loading role="status" aria-live="polite">Preparing game…</p>
                     <a href="#help" data-dialog="help">Help</a>
                 </div>
+                <button id="reload-client" class="stone-button" type="button" hidden>Reload client</button>
             </div>
         </div>
     </div>
@@ -128,9 +128,8 @@
             status.textContent = 'Loading game…';
             await main([]);
         } catch (error) {
-            document.getElementById('launch-screen').hidden = false;
             logMessage(error?.stack || String(error));
-            status.textContent = 'Unable to start the game. Open Manual for details.';
+            window.LunaClientScreen.failed('Unable to start the game.');
         }
     }
     document.getElementById('reload-client').addEventListener('click', () => {
@@ -181,7 +180,7 @@
             document.getElementById('server').disabled = true;
             await startClient();
         } catch (error) {
-            status.textContent = 'Unable to prepare the game. Open Manual for details.';
+            window.LunaClientScreen.failed('Unable to prepare the game.');
             logMessage(error.stack || String(error));
         }
     }

@@ -78,18 +78,7 @@ final class FrameScheduler {
 
     void frameCompleted(long now, boolean presented) {
         if (presented) {
-            if (!hasPresentedFrame) {
-                fpsWindowStart = now;
-                hasPresentedFrame = true;
-            } else {
-                fpsWindowFrames++;
-                long elapsed = now - fpsWindowStart;
-                if (elapsed >= SECOND_NANOS) {
-                    framesPerSecond = (int) ((fpsWindowFrames * SECOND_NANOS + elapsed / 2) / elapsed);
-                    fpsWindowFrames = 0;
-                    fpsWindowStart = now;
-                }
-            }
+            recordPresentations(now, 1);
         }
         framePending = false;
         advanceFrames(1);
@@ -103,6 +92,22 @@ final class FrameScheduler {
             }
         }
         nextRender = nextPresentation - renderBudgetNanos;
+    }
+
+    void recordPresentations(long now, int count) {
+        if (!hasPresentedFrame) {
+            fpsWindowStart = now;
+            hasPresentedFrame = true;
+            fpsWindowFrames = count - 1;
+            return;
+        }
+        fpsWindowFrames += count;
+        long elapsed = now - fpsWindowStart;
+        if (elapsed >= SECOND_NANOS) {
+            framesPerSecond = (int) ((fpsWindowFrames * SECOND_NANOS + elapsed / 2) / elapsed);
+            fpsWindowFrames = 0;
+            fpsWindowStart = now;
+        }
     }
 
     long nanosUntilWork(long now) {

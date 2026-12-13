@@ -84,30 +84,26 @@
         });
     });
 
-    const friendlyStatuses = new Map([
-        ['Client running', 'Ready'],
-        ['Client code could not load; see startup log', 'Unable to prepare the game. Open Manual for details.'],
-        ['Client could not load; see startup log', 'Unable to load the game. Open Manual for details.'],
-        ['Client could not start; see startup log', 'Unable to start the game. Open Manual for details.']
-    ]);
-    function updateStatus() {
-        const original = statusLabel.textContent;
-        const friendly = friendlyStatuses.get(original)
-            || (/(?:Exception|Error):/.test(original) ? 'Unable to start the game. Open Manual for details.' : null);
-        if (friendly) statusLabel.textContent = friendly;
-        if (original === 'Client running') {
+    window.LunaClientScreen = {
+        showCanvas() {
+            if (statusLabel.hasAttribute('data-loading')) launch.hidden = true;
+        },
+        ready() {
             started = true;
-            launch.hidden = true;
-            reload.hidden = true;
+            statusLabel.textContent = 'Ready';
             if (!document.querySelector('dialog[open]')) game.focus({preventScroll: true});
             document.getElementById('performance-status').textContent = 'Ready to capture.';
-        } else if (/unable|could not|wrong|error|exception/i.test(statusLabel.textContent)) {
+        },
+        failed(message) {
+            statusLabel.removeAttribute('data-loading');
+            statusLabel.textContent = message + ' Open Manual for details.';
             launch.hidden = false;
+        },
+        updateRequired() {
+            if (!launch.hidden) this.failed('The client has been updated.');
             reload.hidden = false;
         }
-    }
-    new MutationObserver(updateStatus).observe(statusLabel, {childList: true, characterData: true, subtree: true});
-    updateStatus();
+    };
 
     const main = document.querySelector('main');
     const tools = document.getElementById('diagnostics-tools');

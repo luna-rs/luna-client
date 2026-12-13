@@ -27,6 +27,9 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 #game { display: block; width: 765px; height: 503px; margin: 0; padding: 0; border: 0; box-sizing: content-box; background: #000; image-rendering: pixelated; outline: none; }
 .launch-screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #000; }
 .launch-screen p { max-width: 90%; margin: 0; text-align: center; }
+.launch-screen p[data-loading] { display: grid; place-items: center; box-sizing: border-box; width: 305px;
+    min-height: 35px; border: 1px solid #8c1111; font: bold 13px Helvetica, Arial, sans-serif; }
+#reload-client { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); }
 .stone-button, dialog button { border: 3pt outset #373737; border-radius: 0; padding: 5px 15px; color: #fff; background: #474747 url('assets/theme/stoneback.gif'); }
 .stone-button:active:not(:disabled), dialog button:active { border-style: inset; }
 #start { min-width: 104px; font-weight: bold; }

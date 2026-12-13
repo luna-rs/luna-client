@@ -26,6 +26,7 @@ public class SceneGraph {
 	private static int[] visibilityHeights;
 	private static int visibilityWidth;
 	private static int visibilityHeight;
+	private static int viewportProjection = ThreeDimensionalCanvas.CLASSIC_PROJECTION_SCALE;
 	private static int visibilityBelow;
 	private static int visibilityAbove;
 	private static boolean resizableVisibility;
@@ -974,27 +975,40 @@ public class SceneGraph {
 	 */
 	public static void preCalcFrustrumTable(int[] ai, int intArg0, int intArg1, int i, int j,
 			boolean extendedTerrain) {
-		configureVisibility(ai, intArg0, intArg1, i, j,
-				extendedTerrain ? resizableDrawDistanceIncrease : 0, extendedTerrain);
+		preCalcFrustrumTable(ai, intArg0, intArg1, i, j, extendedTerrain, intArg1);
+	}
+
+	static void preCalcFrustrumTable(int[] heights, int width, int height, int below, int above,
+			boolean resizable, int layoutHeight) {
+		int projection = ThreeDimensionalCanvas.CLASSIC_PROJECTION_SCALE * height / Math.max(1, layoutHeight);
+		configureVisibility(heights, width, height, below, above,
+				resizable ? resizableDrawDistanceIncrease : 0, resizable, projection);
+	}
+
+	static int viewportProjectionScale() {
+		return viewportProjection;
 	}
 
 	static void preCalcFrustrumTable(int[] ai, int intArg0, int intArg1, int i, int j,
 			int terrainDistanceIncrease) {
-		configureVisibility(ai, intArg0, intArg1, i, j, terrainDistanceIncrease, terrainDistanceIncrease != 0);
+		configureVisibility(ai, intArg0, intArg1, i, j, terrainDistanceIncrease, terrainDistanceIncrease != 0,
+				ThreeDimensionalCanvas.CLASSIC_PROJECTION_SCALE);
 	}
 
 	/**
 	 * Reuses visibility tables while the viewport and sampled heights are unchanged.
 	 */
 	private static void configureVisibility(int[] ai, int width, int height, int below, int above,
-			int distanceIncrease, boolean resizable) {
+			int distanceIncrease, boolean resizable, int projection) {
 		boolean viewportChanged = visibilityHeights == null || visibilityWidth != width
-				|| visibilityHeight != height || visibilityBelow != below || visibilityAbove != above
+				|| visibilityHeight != height || viewportProjection != projection
+				|| visibilityBelow != below || visibilityAbove != above
 				|| !Arrays.equals(visibilityHeights, ai);
 		if (viewportChanged) {
 			visibilityHeights = ai.clone();
 			visibilityWidth = width;
 			visibilityHeight = height;
+			viewportProjection = projection;
 			visibilityBelow = below;
 			visibilityAbove = above;
 			objectVisibilityTables = null;
@@ -1110,8 +1124,8 @@ public class SceneGraph {
 		int l1 = l * anInt474 - j1 * anInt473 >> 16;
 		if (k1 < 50 || k1 > farClip)
 			return false;
-		int i2 = anInt508 + (i1 << 9) / k1;
-		int j2 = anInt509 + (l1 << 9) / k1;
+		int i2 = anInt508 + i1 * viewportProjection / k1;
+		int j2 = anInt509 + l1 * viewportProjection / k1;
 		return i2 >= anInt510 && i2 <= anInt512 && j2 >= anInt511 && j2 <= anInt513;
 	}
 
@@ -1367,7 +1381,7 @@ public class SceneGraph {
 		if (visibilityHeights != null && resizableVisibility
 				&& terrainDrawRadius != CLASSIC_SCENE_RADIUS + resizableDrawDistanceIncrease)
 			configureVisibility(visibilityHeights, visibilityWidth, visibilityHeight, visibilityBelow,
-					visibilityAbove, resizableDrawDistanceIncrease, true);
+					visibilityAbove, resizableDrawDistanceIncrease, true, viewportProjection);
 	}
 
 	/**
@@ -1892,14 +1906,14 @@ public class SceneGraph {
 		k4 = l4;
 		if (j3 < 50)
 			return;
-		int i5 = ThreeDimensionalCanvas.halfParentWidth + (i2 << 9) / k2;
-		int j5 = ThreeDimensionalCanvas.halfParentHeight + (l3 << 9) / k2;
-		int k5 = ThreeDimensionalCanvas.halfParentWidth + (i3 << 9) / j2;
-		int l5 = ThreeDimensionalCanvas.halfParentHeight + (i4 << 9) / j2;
-		int i6 = ThreeDimensionalCanvas.halfParentWidth + (l2 << 9) / k3;
-		int j6 = ThreeDimensionalCanvas.halfParentHeight + (j4 << 9) / k3;
-		int k6 = ThreeDimensionalCanvas.halfParentWidth + (l1 << 9) / j3;
-		int l6 = ThreeDimensionalCanvas.halfParentHeight + (k4 << 9) / j3;
+		int i5 = ThreeDimensionalCanvas.halfParentWidth + i2 * ThreeDimensionalCanvas.projectionScale / k2;
+		int j5 = ThreeDimensionalCanvas.halfParentHeight + l3 * ThreeDimensionalCanvas.projectionScale / k2;
+		int k5 = ThreeDimensionalCanvas.halfParentWidth + i3 * ThreeDimensionalCanvas.projectionScale / j2;
+		int l5 = ThreeDimensionalCanvas.halfParentHeight + i4 * ThreeDimensionalCanvas.projectionScale / j2;
+		int i6 = ThreeDimensionalCanvas.halfParentWidth + l2 * ThreeDimensionalCanvas.projectionScale / k3;
+		int j6 = ThreeDimensionalCanvas.halfParentHeight + j4 * ThreeDimensionalCanvas.projectionScale / k3;
+		int k6 = ThreeDimensionalCanvas.halfParentWidth + l1 * ThreeDimensionalCanvas.projectionScale / j3;
+		int l6 = ThreeDimensionalCanvas.halfParentHeight + k4 * ThreeDimensionalCanvas.projectionScale / j3;
 		ThreeDimensionalCanvas.anInt1531 = 0;
 		if ((i6 - k6) * (l5 - l6) - (j6 - l6) * (k5 - k6) > 0) {
 			ThreeDimensionalCanvas.hClip = false;
@@ -1974,8 +1988,8 @@ public class SceneGraph {
 				ScenegraphMember20.anIntArray421[l1] = k2;
 				ScenegraphMember20.anIntArray422[l1] = i3;
 			}
-			ScenegraphMember20.anIntArray418[l1] = ThreeDimensionalCanvas.halfParentWidth + (i2 << 9) / i3;
-			ScenegraphMember20.anIntArray419[l1] = ThreeDimensionalCanvas.halfParentHeight + (k2 << 9) / i3;
+			ScenegraphMember20.anIntArray418[l1] = ThreeDimensionalCanvas.halfParentWidth + i2 * ThreeDimensionalCanvas.projectionScale / i3;
+			ScenegraphMember20.anIntArray419[l1] = ThreeDimensionalCanvas.halfParentHeight + k2 * ThreeDimensionalCanvas.projectionScale / i3;
 		}
 
 		ThreeDimensionalCanvas.anInt1531 = 0;

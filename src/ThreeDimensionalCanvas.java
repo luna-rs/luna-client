@@ -4,6 +4,9 @@
 
 public class ThreeDimensionalCanvas extends Drawable {
 
+	static final int CLASSIC_PROJECTION_SCALE = 512;
+	static int projectionScale = CLASSIC_PROJECTION_SCALE;
+
 	public static boolean lowMemory = true;
 	public static boolean jagged = true;
 	public static boolean hClip;
@@ -1164,14 +1167,14 @@ public class ThreeDimensionalCanvas extends Drawable {
 		k3 -= i3;
 		j4 -= l3;
 		int l4 = l2 * i3 - k3 * j2 << 14;
-		int i5 = k3 * l3 - j4 * i3 << 8;
-		int j5 = j4 * j2 - l2 * l3 << 5;
+		int i5 = textureGradient(k3 * l3 - j4 * i3, 8);
+		int j5 = textureGradient(j4 * j2 - l2 * l3, 5);
 		int k5 = k2 * i3 - j3 * j2 << 14;
-		int l5 = j3 * l3 - i4 * i3 << 8;
-		int i6 = i4 * j2 - k2 * l3 << 5;
+		int l5 = textureGradient(j3 * l3 - i4 * i3, 8);
+		int i6 = textureGradient(i4 * j2 - k2 * l3, 5);
 		int j6 = j3 * l2 - k2 * k3 << 14;
-		int k6 = i4 * k3 - j3 * j4 << 8;
-		int l6 = k2 * j4 - i4 * l2 << 5;
+		int k6 = textureGradient(i4 * k3 - j3 * j4, 8);
+		int l6 = textureGradient(k2 * j4 - i4 * l2, 5);
 		if (ParallelRasterizer.recordTextureTriangle(Drawable.pixels, ai, i, j, k, l, i1, j1, k1, l1, i2,
 				l4, i5, j5, k5, l5, i6, j6, k6, l6))
 			return;
@@ -1688,6 +1691,15 @@ public class ThreeDimensionalCanvas extends Drawable {
 			k5 += i6;
 			j6 += l6;
 		}
+	}
+
+	/**
+	 * Converts camera-space texture gradients to steps at the current projection.
+	 */
+	private static int textureGradient(int coefficient, int shift) {
+		if (projectionScale == CLASSIC_PROJECTION_SCALE)
+			return coefficient << shift;
+		return (int) (((long) coefficient << shift) * CLASSIC_PROJECTION_SCALE / projectionScale);
 	}
 
 	public static void textureRaster(int ai[], int ai1[], int i, int j, int k, int l, int i1, int j1, int k1, int l1,

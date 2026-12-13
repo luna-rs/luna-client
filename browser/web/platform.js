@@ -12,6 +12,7 @@
     let input;
     let bound = false;
     let latestPixels;
+    let firstFrame = true;
     let presentationPending = false;
     let presentationRequest = 0;
     let context;
@@ -58,6 +59,15 @@
         return Math.max(MIN_HEIGHT, Math.floor(height));
     }
 
+    function pixelRatio() {
+        const ratio = window.devicePixelRatio;
+        return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+    }
+
+    function drawableSize(size) {
+        return Math.min(32768, Math.round(size * Math.max(1, pixelRatio())));
+    }
+
     function surfaceSize(width, height) {
         if (WIDTH === width && HEIGHT === height) return false;
         WIDTH = width; HEIGHT = height; PIXELS = width * height;
@@ -69,13 +79,12 @@
     }
 
     /**
-     * Uses real viewport pixels in resizable mode; fixed mode keeps its original physical-pixel size.
+     * Sizes the canvas in device pixels while retaining the CSS viewport for the game layout.
      * Browser zoom is reflected in the measured rectangle used by input mapping.
      */
     function layoutDisplay(force = false) {
         document.querySelector('.client-shell')?.classList.toggle('resizable-client', resizable);
-        const reportedRatio = window.devicePixelRatio;
-        const ratio = Number.isFinite(reportedRatio) && reportedRatio > 0 ? reportedRatio : 1;
+        const ratio = pixelRatio();
         const viewportWidth = resizable ? availableWidth() : window.innerWidth;
         const viewportHeight = resizable ? availableHeight() : window.innerHeight;
         if (!force && displayRatio === ratio && displayViewportWidth === viewportWidth
@@ -85,17 +94,18 @@
         displayRatio = ratio;
         displayViewportWidth = viewportWidth;
         displayViewportHeight = viewportHeight;
-        canvas.style.width = container.style.width = WIDTH / (resizable ? 1 : ratio) + 'px';
-        canvas.style.height = container.style.height = HEIGHT / (resizable ? 1 : ratio) + 'px';
+        const outputScale = resizable ? Math.max(1, ratio) : ratio;
+        canvas.style.width = container.style.width = WIDTH / outputScale + 'px';
+        canvas.style.height = container.style.height = HEIGHT / outputScale + 'px';
         canvas.style.transform = 'none';
         const bounds = canvas.getBoundingClientRect();
         const snapX = (Math.round(bounds.left * ratio) - bounds.left * ratio) / ratio;
         const snapY = (Math.round(bounds.top * ratio) - bounds.top * ratio) / ratio;
         canvas.style.transform = 'translate(' + snapX + 'px,' + snapY + 'px)';
 
-        if (resizable && (notifiedWidth !== viewportWidth || notifiedHeight !== viewportHeight)) {
+        if (resizable && (ratioChanged || notifiedWidth !== viewportWidth || notifiedHeight !== viewportHeight)) {
             notifiedWidth = viewportWidth; notifiedHeight = viewportHeight;
-            send(7, viewportWidth, viewportHeight);
+            send(7, drawableSize(viewportWidth), drawableSize(viewportHeight), viewportWidth, viewportHeight);
         }
         if (ratioChanged && typeof window.matchMedia === 'function') {
             if (displayRatioQuery) {
@@ -166,6 +176,10 @@
         }
         const conversionEnd = profiling ? performance.now() : 0;
         context.putImageData(image, 0, 0);
+        if (firstFrame) {
+            firstFrame = false;
+            window.LunaClientScreen?.showCanvas();
+        }
         if (profiling) metrics.present(start, conversionEnd, performance.now());
     }
 
@@ -491,6 +505,7 @@
         isResizable() { return resizable; },
         availableWidth,
         availableHeight,
+        drawableSize,
         setClientMode(next) {
             requestedResizable = !!next;
             const url = new URL(location.href);
@@ -515,6 +530,7 @@
                 throw new RangeError('Invalid browser client framebuffer dimensions.');
             }
             if (surfaceSize(width, height)) layoutDisplay(true);
+            else if (displayRatio !== pixelRatio()) requestDisplayLayout();
             latestPixels = pixels;
             if (pacing) {
                 presentFrame();

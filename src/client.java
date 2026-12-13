@@ -74,9 +74,12 @@ public class client extends JagApplet {
     private int cameraShakeCycle = Integer.MIN_VALUE;
     private final int[] cameraShakeOffsets = new int[5];
     private JagImageProducer contextMenuImage;
+    private final PanelArtwork panelArtwork = new PanelArtwork();
     private boolean contextMenuOverlayDrawn;
 
     private static int PROCESS_PACKET_COUNT = 100;//5
+    private static final int RECONNECT_ACCOUNT_ONLINE_RETRIES = 2;
+    private static final int RECONNECT_RETRY_DELAY_MILLIS = 600;
 
     public int archiveHashes[];
     public byte aByteArrayArray838[][];
@@ -113,7 +116,7 @@ public class client extends JagApplet {
     public int opcode;
     public int anInt871;
     public int anInt872;
-    public int anInt873;
+    private int logoutRequestTicks;
     public int anInt874;
     public int anInt875;
     public int anInt876;
@@ -589,6 +592,7 @@ public class client extends JagApplet {
     public static final int REGULAR_WIDTH = 765, REGULAR_HEIGHT = 503;
 
     private GameCanvasSize canvasSize;
+    private int browserLayoutWidth, browserLayoutHeight;
     private InterfaceRaster viewportInterfaceRaster;
     private InterfaceImageScaler interfaceImageScaler;
     private int resizableScale = ClientConfiguration.get().resizableScale();
@@ -711,7 +715,11 @@ public class client extends JagApplet {
      */
     private void updateGameArea() {
         invalidateFramePresentation();
-        canvasSize = GameCanvasSize.fit(clientWidth, clientHeight, clientSize == 1 ? resizableScale : 100);
+        boolean returningToFixed = layout.resizable && clientSize == 0;
+        boolean browserResizable = clientSize == 1 && browserLayoutWidth > 0;
+        canvasSize = browserResizable
+                ? GameCanvasSize.fit(clientWidth, clientHeight, browserLayoutWidth, browserLayoutHeight, resizableScale)
+                : GameCanvasSize.fit(clientWidth, clientHeight, clientSize == 1 ? resizableScale : 100);
         layout = ClientLayout.create(clientSize == 1, canvasSize.renderWidth(), canvasSize.renderHeight());
         resizableUi = layout.resizable ? new ResizableUi(layout, canvasSize) : null;
         viewportInterfaceRaster = canvasSize.scaled() ? new InterfaceRaster(canvasSize) : null;
@@ -734,7 +742,9 @@ public class client extends JagApplet {
             ai[l8] = k9 * l9 >> 16;
         }
 
-        SceneGraph.preCalcFrustrumTable(ai, viewportWidth(), viewportHeight(), 500, 800, layout.resizable);
+        int layoutHeight = browserResizable ? browserLayoutHeight : viewportHeight();
+        SceneGraph.preCalcFrustrumTable(ai, viewportWidth(), viewportHeight(), 500, 800, layout.resizable,
+                layoutHeight);
 
         // the context menu belongs to the old layout
         isContextMenuActive = false;
@@ -752,6 +762,12 @@ public class client extends JagApplet {
         if (isLoggedIn) {
             // rebuild the game screen for the new layout, a full screen interface is redrawn at the new size
             super.imageProducer = null;
+            if (returningToFixed && aClass18_1157 != null) {
+                // The circular minimap clears the shared buffer, including the fixed frame artwork.
+                aClass18_1157.pushPixels();
+                Drawable.clearScreen();
+                mapback_1186.drawSprite(0, 0);
+            }
             gameViewportImage = new JagImageProducer(viewportWidth(), viewportHeight(), getParentComponent());
             Drawable.clearScreen();
             initUI();
@@ -759,6 +775,18 @@ public class client extends JagApplet {
         // when not logged in the game screen is built on login, from the layout
         // the layout changed, so everything has to be drawn again (also removes leftovers of the old layout)
         shouldRenderUI = true;
+    }
+
+    void setBrowserLayoutSize(int width, int height) {
+        browserLayoutWidth = width;
+        browserLayoutHeight = height;
+    }
+
+    void resizeBrowserCanvas(int width, int height, int layoutWidth, int layoutHeight) {
+        clientWidth = width;
+        clientHeight = height;
+        setBrowserLayoutSize(layoutWidth, layoutHeight);
+        updateGameArea();
     }
 
     GameCanvasSize canvasSize() {
@@ -1512,8 +1540,8 @@ public class client extends JagApplet {
     public void updateGame28(byte byte0) {
         if (anInt1057 > 1)
             anInt1057--;
-        if (anInt873 > 0)
-            anInt873--;
+        if (logoutRequestTicks > 0)
+            logoutRequestTicks--;
         for (int i = 0; i < PROCESS_PACKET_COUNT; i++)
             if (!parseIncomingPacket())
                 break;
@@ -1760,7 +1788,6 @@ public class client extends JagApplet {
         updateChatbox();
         super.anInt20++;
         if (super.anInt20 > 4500) {
-            anInt873 = 250;
             super.anInt20 -= 500;
             outBuffer.putOpcode(202);
         }
@@ -2576,7 +2603,7 @@ public class client extends JagApplet {
                 return true;
             }
             if (opcode == 5) {
-                method124(true); // simulate a crash??
+                method124(true);
                 opcode = -1;
                 return false;
             }
@@ -4326,19 +4353,47 @@ public class client extends JagApplet {
             aString1058 = s1;
             super.anInt28 = 0;
         }
+        if (byte0 != aByte901)
+            anInt1140 = incomingRandom.nextInt();
+        int insertionIndex = chatHistoryInsertionIndex(i, s);
+        if (insertionIndex < 0) return;
+
         if (anInt988 == -1)
             aBoolean1240 = true;
-        for (int j = 99; j > 0; j--) {
+        for (int j = insertionIndex; j > 0; j--) {
             anIntArray1296[j] = anIntArray1296[j - 1];
             aStringArray1297[j] = aStringArray1297[j - 1];
             aStringArray1298[j] = aStringArray1298[j - 1];
         }
 
-        if (byte0 != aByte901)
-            anInt1140 = incomingRandom.nextInt();
         anIntArray1296[0] = i;
         aStringArray1297[0] = s;
         aStringArray1298[0] = s1;
+    }
+
+    private int chatHistoryInsertionIndex(int type, String sender) {
+        int oldest = aStringArray1298.length - 1;
+        if (aStringArray1298[oldest] == null) return oldest;
+
+        // Prefer evicting filtered messages so hidden chat cannot displace visible history.
+        for (int index = oldest; index >= 0; index--) {
+            if (!passesChatFilters(anIntArray1296[index], aStringArray1297[index])) return index;
+        }
+        return passesChatFilters(type, sender) ? oldest : -1;
+    }
+
+    private boolean passesChatFilters(int type, String sender) {
+        if (type == 0 || type == 1 || type == 7) return true;
+        if (sender != null && (sender.startsWith("@cr1@") || sender.startsWith("@cr2@"))) {
+            sender = sender.substring(5);
+        }
+        return switch (type) {
+            case 2 -> publicChatMode == 0 || publicChatMode == 1 && method148(13292, sender);
+            case 3 -> privateChatMode == 0 || privateChatMode == 1 && method148(13292, sender);
+            case 5, 6 -> privateChatMode < 2;
+            case 4, 8, 9 -> isTradeMessageVisible(sender);
+            default -> true;
+        };
     }
 
     public void updateNpcs(JagBuffer buf, boolean flag, int packetSize) {
@@ -4695,7 +4750,7 @@ public class client extends JagApplet {
     }
 
     public void method59(int i) {
-        if (anInt873 > 0) {
+        if (logoutRequestTicks > 0) {
             method124(true);
             return;
         }
@@ -4704,18 +4759,11 @@ public class client extends JagApplet {
         if (i != 1)
             aBoolean1242 = !aBoolean1242;
         anInt1120 = 0;
-        JagSocket class17 = connection;
         isLoggedIn = false;
         anInt850 = 0;
         login(thisPlayerName, thisPlayerPassword, true);
         if (!isLoggedIn)
             method124(true);
-        try {
-            class17.closeConnection();
-            return;
-        } catch (Exception _ex) {
-            return;
-        }
     }
 
     public boolean method60(int i, JagInterface class13) {
@@ -4741,7 +4789,7 @@ public class client extends JagApplet {
             }
         }
         if (j == 205) {
-            anInt873 = 250;
+            logoutRequestTicks = 250;
             return true;
         }
         if (j == 501) {
@@ -6281,7 +6329,7 @@ public class client extends JagApplet {
             }
             aBoolean950 = false;
             aClass18_1110.pushPixels();
-            aClass50_Sub1_Sub1_Sub3_967.drawSprite(0, 0);
+            drawPanelSprite(aClass50_Sub1_Sub1_Sub3_967, 0, 0, false);
             if (anInt1089 == -1) {
                 if (anIntArray1081[tabId] != -1) {
                     if (tabId == 0)
@@ -6300,23 +6348,23 @@ public class client extends JagApplet {
                         aClass50_Sub1_Sub1_Sub3_883.drawSprite(209, 9);
                 }
                 if (anIntArray1081[0] != -1 && (anInt1213 != 0 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[0].drawSprite(29, 13);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[0], 29, 13, false);
                 if (anIntArray1081[1] != -1 && (anInt1213 != 1 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[1].drawSprite(53, 11);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[1], 53, 11, false);
                 if (anIntArray1081[2] != -1 && (anInt1213 != 2 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[2].drawSprite(82, 11);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[2], 82, 11, false);
                 if (anIntArray1081[3] != -1 && (anInt1213 != 3 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[3].drawSprite(115, 12);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[3], 115, 12, false);
                 if (anIntArray1081[4] != -1 && (anInt1213 != 4 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[4].drawSprite(153, 13);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[4], 153, 13, false);
                 if (anIntArray1081[5] != -1 && (anInt1213 != 5 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[5].drawSprite(180, 11);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[5], 180, 11, false);
                 if (anIntArray1081[6] != -1 && (anInt1213 != 6 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[6].drawSprite(208, 13);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[6], 208, 13, false);
             }
             drawPanel(aClass18_1110, layout.tabIconsTop, ClientLayout.INVENTORY_ALPHA);
             aClass18_1109.pushPixels();
-            aClass50_Sub1_Sub1_Sub3_966.drawSprite(0, 0);
+            drawPanelSprite(aClass50_Sub1_Sub1_Sub3_966, 0, 0, false);
             if (anInt1089 == -1) {
                 if (anIntArray1081[tabId] != -1) {
                     if (tabId == 7)
@@ -6335,17 +6383,17 @@ public class client extends JagApplet {
                         aClass50_Sub1_Sub1_Sub3_986.drawSprite(229, 0);
                 }
                 if (anIntArray1081[8] != -1 && (anInt1213 != 8 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[7].drawSprite(74, 2);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[7], 74, 2, false);
                 if (anIntArray1081[9] != -1 && (anInt1213 != 9 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[8].drawSprite(102, 3);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[8], 102, 3, false);
                 if (anIntArray1081[10] != -1 && (anInt1213 != 10 || pulseCycle % 20 < 10))
                     aClass50_Sub1_Sub1_Sub3Array976[9].drawSprite(137, 4);
                 if (anIntArray1081[11] != -1 && (anInt1213 != 11 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[10].drawSprite(174, 2);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[10], 174, 2, false);
                 if (anIntArray1081[12] != -1 && (anInt1213 != 12 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[11].drawSprite(201, 2);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[11], 201, 2, false);
                 if (anIntArray1081[13] != -1 && (anInt1213 != 13 || pulseCycle % 20 < 10))
-                    aClass50_Sub1_Sub1_Sub3Array976[12].drawSprite(226, 2);
+                    drawPanelSprite(aClass50_Sub1_Sub1_Sub3Array976[12], 226, 2, false);
             }
             if (layout.resizable) {
                 // the left part of the image is the chatbox corner, the rest is the inventory block
@@ -6366,7 +6414,7 @@ public class client extends JagApplet {
         if (aBoolean1212) {
             aBoolean1212 = false;
             chatboxButtons.pushPixels();
-            aClass50_Sub1_Sub1_Sub3_965.drawSprite(0, 0);
+            drawPanelSprite(aClass50_Sub1_Sub1_Sub3_965, 0, 0, false);
             fontChatboxButtons.drawString("Public chat", 55, 28, true, 0xffffff);
             if (publicChatMode == 0)
                 fontChatboxButtons.drawString("On", 55, 41, true, 65280);
@@ -6418,20 +6466,40 @@ public class client extends JagApplet {
 
         // chatbox block: top strip, left side and the right side
         Graphics2D g = resizableUi.graphicsFor(ClientLayout.AREA_CHATBOX, ClientLayout.CHATBOX_ALPHA);
-        uiSideChatboxTop.drawImageRegion(layout.frameChatboxTop.x, layout.frameChatboxTop.y, 0, 0, chatboxFrameWidth, uiSideChatboxTop.height, g);
-        uiSideChatboxLeft.drawImage(layout.frameChatboxLeft, g);
-        uiSideChatboxRight.drawImageRegion(layout.frameChatboxRight.x, layout.frameChatboxRight.y, 0, 0, cornerWidth, uiSideChatboxRight.height, g);
+        drawPanelFrameRegion(g, uiSideChatboxTop, layout.frameChatboxTop.x, layout.frameChatboxTop.y, 0, chatboxFrameWidth);
+        drawPanelFrameRegion(g, uiSideChatboxLeft, layout.frameChatboxLeft.x, layout.frameChatboxLeft.y, 0, uiSideChatboxLeft.width);
+        drawPanelFrameRegion(g, uiSideChatboxRight, layout.frameChatboxRight.x, layout.frameChatboxRight.y, 0, cornerWidth);
         g.dispose();
 
         // inventory block: left side (three pieces, the lower two are cut from the chatbox pieces) and right side
         g = resizableUi.graphicsFor(ClientLayout.AREA_INVENTORY, ClientLayout.INVENTORY_ALPHA);
-        uiSideRockLeft1.drawImage(layout.frameRockLeft, g);
-        uiSideChatboxTop.drawImageRegion(inventoryLeft, layout.frameChatboxTop.y, chatboxFrameWidth, 0,
-                uiSideChatboxTop.width - chatboxFrameWidth, uiSideChatboxTop.height, g);
-        uiSideChatboxRight.drawImageRegion(inventoryLeft, layout.frameChatboxRight.y, cornerWidth, 0,
-                uiSideChatboxRight.width - cornerWidth, uiSideChatboxRight.height, g);
-        uiSideRockRight1.drawImage(layout.frameRockRight, g);
+        drawPanelFrameRegion(g, uiSideRockLeft1, inventoryLeft, layout.frameRockLeft.y, 0, uiSideRockLeft1.width);
+        drawPanelFrameRegion(g, uiSideChatboxTop, inventoryLeft, layout.frameChatboxTop.y,
+                chatboxFrameWidth, uiSideChatboxTop.width - chatboxFrameWidth);
+        drawPanelFrameRegion(g, uiSideChatboxRight, inventoryLeft, layout.frameChatboxRight.y,
+                cornerWidth, uiSideChatboxRight.width - cornerWidth);
+        drawPanelFrameRegion(g, uiSideRockRight1, layout.frameRockRight.x, layout.frameRockRight.y, 0, uiSideRockRight1.width);
         g.dispose();
+    }
+
+    private void drawPanelFrameRegion(Graphics2D graphics, JagImageProducer piece, int x, int y, int left, int width) {
+        if (sharpenPanelArtwork()) {
+            panelArtwork.drawFrameRegion(graphics, piece, x, y, left, width);
+        } else {
+            piece.drawImageRegion(x, y, left, 0, width, piece.height, graphics);
+        }
+    }
+
+    boolean sharpenPanelArtwork() {
+        return resizableUi != null && resizableScale > 100 && canvasSize.scaled();
+    }
+
+    private void drawPanelSprite(IndexedSprite sprite, int x, int y, boolean parchment) {
+        if (sharpenPanelArtwork()) {
+            panelArtwork.drawIndexed(sprite, x, y, parchment);
+        } else {
+            sprite.drawSprite(x, y);
+        }
     }
 
     /**
@@ -6503,7 +6571,7 @@ public class client extends JagApplet {
                     byte0 = 2;
                 }
                 if (splitPrivateChat != 0 && (l == 3 || l == 7)
-                        && (l == 7 || privateChatMode == 0 || privateChatMode == 1 && method148(13292, s))) {
+                        && passesChatFilters(l, s)) {
                     int i1 = privateChatY() - j * 13;
                     int l1 = 4;
                     class50_sub1_sub1_sub2.drawString_474("From", 2245, l1, 0, i1);
@@ -6619,15 +6687,37 @@ public class client extends JagApplet {
     }
 
     public void login(String username, String password, boolean reconnecting) {
+        login(username, password, reconnecting, reconnecting ? RECONNECT_ACCOUNT_ONLINE_RETRIES : 0);
+    }
+
+    private void login(String username, String password, boolean reconnecting, int accountOnlineRetries) {
         loginPreferences.username(username);
         signlink.errorname = username;
+        JagSocket attempt = null;
+        boolean accepted = false;
         try {
             if (!reconnecting) {
                 statusLineOne = "";
                 statusLineTwo = "Connecting to server...";
                 drawLoginScreen(true);
             }
-            connection = new JagSocket((byte) 2, openSocket(ClientConfiguration.get().integer("connectPort", 1, 65535) + portOffset), this);
+            JagSocket previous = connection;
+            connection = null;
+            if (previous != null) {
+                previous.closeConnection();
+            }
+            Socket socket = openSocket(ClientConfiguration.get().integer("connectPort", 1, 65535) + portOffset);
+            try {
+                attempt = new JagSocket((byte) 2, socket, this);
+            } catch (IOException | RuntimeException failure) {
+                try {
+                    socket.close();
+                } catch (Exception closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
+            connection = attempt;
             long base37name = StringUtils.encodeBase37(username);
             int hash = (int) (base37name >> 16 & 31L);
             outBuffer.position = 0;
@@ -6684,7 +6774,7 @@ public class client extends JagApplet {
                     Thread.sleep(2000L);
                 } catch (Exception _ex) {
                 }
-                login(username, password, reconnecting);
+                login(username, password, reconnecting, accountOnlineRetries);
                 return;
             }
             if (returnCode == 2) {
@@ -6706,7 +6796,7 @@ public class client extends JagApplet {
                 size = 0;
                 anInt871 = 0;
                 anInt1057 = 0;
-                anInt873 = 0;
+                logoutRequestTicks = 0;
                 anInt1197 = 0;
                 anInt1183 = 0;
                 isContextMenuActive = false;
@@ -6796,6 +6886,7 @@ public class client extends JagApplet {
                 anInt1049 = 0;
                 anInt1162 = 0;
                 initUI();
+                accepted = true;
                 return;
             }
             if (returnCode == 3) {
@@ -6809,6 +6900,17 @@ public class client extends JagApplet {
                 return;
             }
             if (returnCode == 5) {
+                if (accountOnlineRetries > 0) {
+                    attempt.closeConnection();
+                    connection = null;
+                    try {
+                        Thread.sleep(RECONNECT_RETRY_DELAY_MILLIS);
+                        login(username, password, reconnecting, accountOnlineRetries - 1);
+                        return;
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
                 statusLineOne = "Your account is already logged in.";
                 statusLineTwo = "Try again in 60 secs...";
                 return;
@@ -6816,6 +6918,7 @@ public class client extends JagApplet {
             if (returnCode == 6) {
                 statusLineOne = "RuneScape has been updated!";
                 statusLineTwo = "Please reload this page.";
+                clientUpdateRequired();
                 return;
             }
             if (returnCode == 7) {
@@ -6867,6 +6970,7 @@ public class client extends JagApplet {
                 anInt1183 = 0;
                 isContextMenuActive = false;
                 aLong1229 = System.currentTimeMillis();
+                accepted = true;
                 return;
             }
             if (returnCode == 16) {
@@ -6901,7 +7005,7 @@ public class client extends JagApplet {
                     }
                 }
 
-                login(username, password, reconnecting);
+                login(username, password, reconnecting, accountOnlineRetries);
                 return;
             }
             if (returnCode == 22) {
@@ -6937,7 +7041,7 @@ public class client extends JagApplet {
                         } catch (Exception _ex) {
                         }
                         anInt850++;
-                        login(username, password, reconnecting);
+                        login(username, password, reconnecting, accountOnlineRetries);
                         return;
                     } else {
                         statusLineOne = "No response from loginserver";
@@ -6957,6 +7061,11 @@ public class client extends JagApplet {
             }
         } catch (IOException _ex) {
             statusLineOne = "";
+        } finally {
+            if (!accepted && attempt != null && connection == attempt) {
+                connection = null;
+                attempt.closeConnection();
+            }
         }
         statusLineTwo = "Error connecting to server.";
     }
@@ -7192,7 +7301,7 @@ public class client extends JagApplet {
     public void drawChatbox() {
         chatboxImage_1159.pushPixels();
         ThreeDimensionalCanvas.lineOffsets = chatBoxOffsets;
-        aClass50_Sub1_Sub1_Sub3_1187.drawSprite(0, 0);
+        drawPanelSprite(aClass50_Sub1_Sub1_Sub3_1187, 0, 0, true);
         if (aBoolean866) {
             loginScreenFont.drawHorizontallyCenteredString(239, 40, 0, aString937);
             loginScreenFont.drawHorizontallyCenteredString(239, 60, 128, userInputString + "*");
@@ -7258,7 +7367,7 @@ public class client extends JagApplet {
                                     settings.coloredGameMessages);
                         k++;
                     }
-                    if ((j1 == 1 || j1 == 2) && (j1 == 1 || publicChatMode == 0 || publicChatMode == 1 && method148(13292, s1))) {
+                    if ((j1 == 1 || j1 == 2) && passesChatFilters(j1, s1)) {
                         if (k1 > 0 && k1 < 110) {
                             int l1 = 4;
                             if (byte0 == 1) {
@@ -7276,7 +7385,7 @@ public class client extends JagApplet {
                         k++;
                     }
                     if ((j1 == 3 || j1 == 7) && splitPrivateChat == 0
-                            && (j1 == 7 || privateChatMode == 0 || privateChatMode == 1 && method148(13292, s1))) {
+                            && passesChatFilters(j1, s1)) {
                         if (k1 > 0 && k1 < 110) {
                             int i2 = 4;
                             class50_sub1_sub1_sub2_1.drawString_474("From", 2245, i2, 0, k1);
@@ -7441,6 +7550,7 @@ public class client extends JagApplet {
     public void method87(int i) {
         aClass18_1157.pushPixels();
         boolean circularMinimap = layout.resizable && ResizableMinimap.enabled();
+        boolean sharpen = sharpenPanelArtwork();
         if (circularMinimap) Drawable.clearScreen();
         if (minimapState == 2) {
             byte abyte0[] = mapback_1186.pixels_1516;
@@ -7468,7 +7578,9 @@ public class client extends JagApplet {
         for (int k5 = 0; k5 < anInt1076; k5++) {
             int l = (anIntArray1077[k5] * 4 + 2) - ((Actor) (thisPlayer)).unitX / 32;
             int j3 = (anIntArray1078[k5] * 4 + 2) - ((Actor) (thisPlayer)).unitY / 32;
-            method130(j3, true, aClass50_Sub1_Sub1_Sub1Array1278[k5], l);
+            RgbSprite marker = aClass50_Sub1_Sub1_Sub1Array1278[k5];
+            if (sharpen && marker != null) marker = panelArtwork.sharpenedSprite(marker);
+            method130(j3, true, marker, l);
         }
 
         for (int l5 = 0; l5 < 104; l5++) {
@@ -8907,7 +9019,7 @@ public class client extends JagApplet {
                     s = s.substring(5);
                 }
                 if (splitPrivateChat != 0 && (l == 3 || l == 7)
-                        && (l == 7 || privateChatMode == 0 || privateChatMode == 1 && method148(13292, s))) {
+                        && passesChatFilters(l, s)) {
                     int i1 = privateChatY() - j * 13;
                     if (super.mouseX > layout.viewport.x && super.mouseY - layout.viewport.y > i1 - 10 && super.mouseY - layout.viewport.y <= i1 + 3) {
                         int j1 = fontChatboxButtons.method472((byte) 35, "From:  " + s + aStringArray1298[k]) + 25;
@@ -8980,7 +9092,7 @@ public class client extends JagApplet {
             }
             if (j1 == 0)
                 l++;
-            if ((j1 == 1 || j1 == 2) && (j1 == 1 || publicChatMode == 0 || publicChatMode == 1 && method148(13292, s))) {
+            if ((j1 == 1 || j1 == 2) && passesChatFilters(j1, s)) {
                 if (k > k1 - 14 && k <= k1 && !s.equals(thisPlayer.username)) {
                     if (playerRights >= 1) {
                         rightClickOptions[anInt1183] = "Report abuse @whi@" + s;
@@ -8997,7 +9109,7 @@ public class client extends JagApplet {
                 l++;
             }
             if ((j1 == 3 || j1 == 7) && splitPrivateChat == 0
-                    && (j1 == 7 || privateChatMode == 0 || privateChatMode == 1 && method148(13292, s))) {
+                    && passesChatFilters(j1, s)) {
                 if (k > k1 - 14 && k <= k1) {
                     if (playerRights >= 1) {
                         rightClickOptions[anInt1183] = "Report abuse @whi@" + s;
@@ -11367,7 +11479,7 @@ public class client extends JagApplet {
     public void method134(byte byte0) {
         inventoryImage.pushPixels();
         ThreeDimensionalCanvas.lineOffsets = tabsOffsets;
-        aClass50_Sub1_Sub1_Sub3_1185.drawSprite(0, 0);
+        drawPanelSprite(aClass50_Sub1_Sub1_Sub3_1185, 0, 0, false);
         if (anInt1089 != -1)
             drawInterface(0, 0, JagInterface.forId(anInt1089), 0, 8);
         else if (anIntArray1081[tabId] != -1)
@@ -11422,8 +11534,9 @@ public class client extends JagApplet {
             opcode = -1;
         i1 = j2;
         if (k >= 50) {
-            anInt932 = ThreeDimensionalCanvas.halfParentWidth + (i << 9) / k;
-            anInt933 = ThreeDimensionalCanvas.halfParentHeight + (i1 << 9) / k;
+            int projection = SceneGraph.viewportProjectionScale();
+            anInt932 = ThreeDimensionalCanvas.halfParentWidth + i * projection / k;
+            anInt933 = ThreeDimensionalCanvas.halfParentHeight + i1 * projection / k;
             return;
         } else {
             anInt932 = -1;
@@ -11668,6 +11781,10 @@ public class client extends JagApplet {
                                     RgbSprite class50_sub1_sub1_sub1_2 = ItemDefinition.method221(
                                             (byte) -33, k11, class13_1.itemAmounts[i3], l10);
                                     if (class50_sub1_sub1_sub1_2 != null) {
+                                        if (sharpenPanelArtwork() && inventoryImage != null
+                                                && Drawable.pixels == inventoryImage.pixels) {
+                                            class50_sub1_sub1_sub1_2 = panelArtwork.sharpenedSprite(class50_sub1_sub1_sub1_2);
+                                        }
                                         if (anInt1113 != 0 && anInt1112 == i3 && anInt1111 == class13_1.id) {
                                             i7 = super.mouseX - anInt1114;
                                             j8 = super.mouseY - anInt1115;
@@ -12408,7 +12525,12 @@ public class client extends JagApplet {
         Drawable.clearScreen();
         ClientPerformance.end(ClientPerformance.SCENE_PREP, preparationStarted);
         long sceneStarted = ClientPerformance.begin(ClientPerformance.SCENE);
-        renderWorldScene(k);
+        ThreeDimensionalCanvas.projectionScale = SceneGraph.viewportProjectionScale();
+        try {
+            renderWorldScene(k);
+        } finally {
+            ThreeDimensionalCanvas.projectionScale = ThreeDimensionalCanvas.CLASSIC_PROJECTION_SCALE;
+        }
         sceneGraph.method255(anInt897);
         ClientPerformance.end(ClientPerformance.SCENE, sceneStarted);
         long overlayStarted = ClientPerformance.begin(ClientPerformance.OVERLAYS);

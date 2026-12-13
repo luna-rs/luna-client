@@ -8,12 +8,16 @@ import java.awt.Rectangle;
 record GameCanvasSize(int displayWidth, int displayHeight, int renderWidth, int renderHeight) {
 
     static GameCanvasSize fit(int width, int height, int percentage) {
-        double scale = Math.min(percentage / 100.0, Math.min(width / (double) ClientLayout.FIXED_WIDTH,
-                height / (double) ClientLayout.FIXED_HEIGHT));
-        if (scale <= 1.0) return new GameCanvasSize(width, height, width, height);
+        return fit(width, height, width, height, percentage);
+    }
 
-        int renderWidth = Math.max(ClientLayout.FIXED_WIDTH, (int) (width / scale));
-        int renderHeight = Math.max(ClientLayout.FIXED_HEIGHT, (int) (height / scale));
+    static GameCanvasSize fit(int width, int height, int layoutWidth, int layoutHeight, int percentage) {
+        double scale = Math.min(percentage / 100.0, Math.min(layoutWidth / (double) ClientLayout.FIXED_WIDTH,
+                layoutHeight / (double) ClientLayout.FIXED_HEIGHT));
+        if (scale <= 1.0) return new GameCanvasSize(width, height, layoutWidth, layoutHeight);
+
+        int renderWidth = Math.max(ClientLayout.FIXED_WIDTH, (int) (layoutWidth / scale));
+        int renderHeight = Math.max(ClientLayout.FIXED_HEIGHT, (int) (layoutHeight / scale));
         return new GameCanvasSize(width, height, renderWidth, renderHeight);
     }
 
