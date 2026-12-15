@@ -2,6 +2,19 @@
 
 The official client that connects locally to the [Luna game server](https://github.com/luna-rs/luna). 
 
+<p align="center">
+<a href="https://luna2006.rs/"><img src="data/resources/play-luna-2006.png" alt="Play Luna 2006" width="320" height="88" border="0"></a>
+</p>
+
+**Luna 2006** is an actively hosted 2006-era experience based on this project. Come see the
+gameplay for yourself!
+
+- 5x experience for players, 1x experience for bots
+- Standard economy, no item spawns
+- No character/economy wipes or resets
+
+![](data/resources/luna-2006-fullscreen.png)
+
 ## Local development
 
 Start a revision 377 server first. The default client connects to `127.0.0.1:43594`. [Luna server setup](https://github.com/luna-rs/luna/wiki/Getting-Started)

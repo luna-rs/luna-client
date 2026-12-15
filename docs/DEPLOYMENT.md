@@ -3,8 +3,13 @@
 This public repository provides source and local build tools. Supply your own
 server, connection profile, compatible cache ZIP and HTTPS host.
 
-The default client connects to your local server at `127.0.0.1:43594`.
-The GitHub Actions workflow compiles the desktop and browser development clients.
+The default client connects to your local server at `127.0.0.1:43594`. This
+repository does not configure a connection to the hosted Luna 2006 game. Its
+GitHub Actions workflow compiles development source only; it does not publish
+game packages, cache downloads or a GitHub Pages site.
+
+For the hosted game and its player downloads, visit [Luna 2006](https://luna2006.rs/).
+The instructions below are for building and hosting your own client and server.
 
 ## Configure your own deployment
 
@@ -319,3 +324,6 @@ launchers, game caches or browser ZIPs through GitHub Releases. Build your own
 packages using the commands above and the [desktop setup](../README.md#desktop-client).
 The **Compile development clients** workflow performs source compilation only,
 including when run manually; it does not create a release or download artifact.
+
+Hosted Luna 2006 player downloads are available from [luna2006.rs](https://luna2006.rs/).
+They are separate from this repository's local development setup.
