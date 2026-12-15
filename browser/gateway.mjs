@@ -15,8 +15,8 @@ function positiveInteger(value, name) {
  *
  * @author lare96
  */
-export function createGateway({ targetHost = '127.0.0.1', targetPort = 43594,
-    allowedOrigin = 'https://play.example.com', maxPayloadBytes = MAX_BYTES, maxQueuedBytes = MAX_BYTES,
+export function createGateway({ targetHost = '85.155.184.204', targetPort = 43594,
+    allowedOrigin = 'https://luna-rs.github.io', maxPayloadBytes = MAX_BYTES, maxQueuedBytes = MAX_BYTES,
     connectTimeoutMs = 10000, idleTimeoutMs = 180000, closeTimeoutMs = 2000 } = {}) {
     if (typeof targetHost !== 'string' || !targetHost
             || !(net.isIP(targetHost) || /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(targetHost))) {
@@ -152,9 +152,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const port = Number(process.env.LUNA_GATEWAY_PORT || 8810);
     positiveInteger(port, 'LUNA_GATEWAY_PORT');
     if (port > 65535) throw new Error('LUNA_GATEWAY_PORT must be a valid TCP port');
-    const gateway = createGateway({ targetHost: process.env.LUNA_BETA_HOST || '127.0.0.1',
+    const gateway = createGateway({ targetHost: process.env.LUNA_BETA_HOST || '85.155.184.204',
         targetPort: Number(process.env.LUNA_BETA_PORT || 43594),
-        allowedOrigin: process.env.LUNA_ALLOWED_ORIGIN || 'https://play.example.com' });
+        allowedOrigin: process.env.LUNA_ALLOWED_ORIGIN || 'https://luna-rs.github.io' });
     gateway.server.listen(port, '127.0.0.1', () => console.log(`Luna beta gateway listening on 127.0.0.1:${port}`));
     gateway.server.on('error', failure => {
         console.error(`Luna beta gateway failed: ${failure.code || 'listen error'}`);
