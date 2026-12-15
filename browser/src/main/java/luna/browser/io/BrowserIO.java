@@ -74,8 +74,7 @@ public final class BrowserIO {
             try {
                 var url = new URL(endpoint, location.href);
                 var config = window.LUNA_CLIENT_CONFIG;
-                var beta = config ? host === config.beta.host && port === config.beta.port
-                    : host === '85.155.184.204';
+                var beta = config && host === config.beta.host && port === config.beta.port;
                 if (config && !beta && (host !== config.development.host || port !== config.development.port)) {
                     callback(null, 'No browser gateway target configured for ' + host + ':' + port);
                     return;

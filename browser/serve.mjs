@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.join(directory, 'build/site');
 const defaultTargets = { development: { host: process.env.LUNA_DEV_HOST || '127.0.0.1', port: Number(process.env.LUNA_DEV_PORT || 43594) },
-    beta: { host: process.env.LUNA_BETA_HOST || '85.155.184.204', port: Number(process.env.LUNA_BETA_PORT || 43594) } };
+    beta: { host: process.env.LUNA_BETA_HOST || '127.0.0.1', port: Number(process.env.LUNA_BETA_PORT || 43594) } };
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
     '.map': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm' };
 
